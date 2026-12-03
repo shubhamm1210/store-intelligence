@@ -10,6 +10,10 @@ from routes.metrics import router as metrics_router
 from routes.funnel import router as funnel_router
 from routes.anomalies import router as anomalies_router
 from routes.zones import router as zones_router
+from database import init_db, query_one
+
+# Ensure the shared event schema exists before the first dashboard request.
+init_db()
 
 app = FastAPI(
     title="Store Intelligence API",
