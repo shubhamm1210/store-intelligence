@@ -35,9 +35,9 @@ function MetricCard({ icon: Icon, label, value, note, accent }) {
   );
 }
 
-function Panel({ title, eyebrow, action, children, className = "" }) {
+function Panel({ title, eyebrow, action, children, className = "", id }) {
   return (
-    <section className={`panel ${className}`}>
+    <section id={id} className={`panel ${className}`}>
       <div className="panel-heading">
         <div><p className="eyebrow">{eyebrow}</p><h2>{title}</h2></div>
         {action}
@@ -102,10 +102,10 @@ function App() {
           <div><strong>Store<span>IQ</span></strong><small>RETAIL INTELLIGENCE</small></div>
         </div>
         <div className="side-caption">WORKSPACE</div>
-        <div className="nav-item active"><Activity size={17} /> Overview</div>
-        <div className="nav-item"><Users size={17} /> Customer flow</div>
-        <div className="nav-item"><ShoppingBag size={17} /> Store zones</div>
-        <div className="nav-item"><AlertTriangle size={17} /> Anomaly alerts</div>
+        <a className="nav-item active" href="#overview"><Activity size={17} /> Overview</a>
+        <a className="nav-item" href="#customer-flow"><Users size={17} /> Customer flow</a>
+        <a className="nav-item" href="#store-zones"><ShoppingBag size={17} /> Store zones</a>
+        <a className="nav-item" href="#anomaly-alerts"><AlertTriangle size={17} /> Anomaly alerts</a>
         <div className="sidebar-bottom">
           <div className="system-card">
             <span className="system-dot" />
@@ -129,7 +129,7 @@ function App() {
           </div>
         </header>
 
-        <div className="page-wrap">
+        <div className="page-wrap" id="overview">
           <section className="welcome-row">
             <div>
               <p className="eyebrow">RETAIL PERFORMANCE</p>
@@ -151,7 +151,7 @@ function App() {
           </section>
 
           <section className="content-grid">
-            <Panel title="Customer conversion funnel" eyebrow="VISITOR JOURNEY" className="funnel-panel">
+            <Panel id="customer-flow" title="Customer conversion funnel" eyebrow="VISITOR JOURNEY" className="funnel-panel">
               {stages.length ? <div className="funnel-list">
                 {stages.map((stage, index) => {
                   const max = Math.max(stages[0]?.count || 0, 1);
@@ -166,7 +166,7 @@ function App() {
               </div> : <EmptyState text="No funnel data available yet." />}
             </Panel>
 
-            <Panel title="Zone activity" eyebrow="IN-STORE ENGAGEMENT" action={<span className="panel-tag">VISITORS</span>} className="zones-panel">
+            <Panel id="store-zones" title="Zone activity" eyebrow="IN-STORE ENGAGEMENT" action={<span className="panel-tag">VISITORS</span>} className="zones-panel">
               {zoneChart.length ? <div className="chart-wrap">
                 <ResponsiveContainer width="100%" height={250}>
                   <BarChart data={zoneChart} margin={{ top: 8, right: 4, left: -22, bottom: 35 }}>
@@ -187,7 +187,7 @@ function App() {
           </section>
 
           <section className="content-grid lower-grid">
-            <Panel title="Anomaly monitoring" eyebrow="SYSTEM DETECTIONS" action={<span className="panel-tag">{anomalyEvents.length} RECENT</span>}>
+            <Panel id="anomaly-alerts" title="Anomaly monitoring" eyebrow="SYSTEM DETECTIONS" action={<span className="panel-tag">{anomalyEvents.length} RECENT</span>}>
               <div className="anomaly-summary">
                 {["anomaly_crowd", "anomaly_loiter", "anomaly_queue"].map((type) => {
                   const found = anomalySummary.find((item) => item.event_type === type);
@@ -207,7 +207,7 @@ function App() {
               </div> : <EmptyState text="No anomaly events recorded. The system is clear." />}
             </Panel>
 
-            <Panel title="Zone breakdown" eyebrow="DWELL-TIME ANALYSIS">
+            <Panel id="zone-breakdown" title="Zone breakdown" eyebrow="DWELL-TIME ANALYSIS">
               {zones.length ? <div className="zone-table">
                 <div className="zone-table-head"><span>ZONE</span><span>VISITORS</span><span>AVG DWELL</span></div>
                 {zones.map((zone) => <div className="zone-table-row" key={zone.zone}><strong>{zone.zone?.replaceAll("_", " ")}</strong><span>{zone.unique_visitors}</span><span>{zone.avg_dwell_seconds || 0}s</span></div>)}
