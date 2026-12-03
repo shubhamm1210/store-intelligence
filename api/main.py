@@ -46,7 +46,8 @@ app.include_router(zones_router, tags=["Zones"])
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    query_one("SELECT 1 AS ok")
+    return {"status": "ok", "database": "connected"}
 
 
 @app.get("/")
