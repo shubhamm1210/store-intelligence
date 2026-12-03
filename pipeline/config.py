@@ -1,10 +1,11 @@
 # config.py — central place to tune all parameters
 
 import os
+from pathlib import Path
 
 VIDEO_SOURCE = os.getenv("VIDEO_SOURCE", "input.mp4")
 OUTPUT_VIDEO = os.getenv("OUTPUT_VIDEO", "output.mp4")
-EVENTS_DB = os.getenv("EVENTS_DB", "events.db")
+EVENTS_DB = os.getenv("EVENTS_DB", str(Path(__file__).resolve().parent / "events.db"))
 
 # YOLOv8 settings
 MODEL_NAME = os.getenv("MODEL_NAME", "yolov8n.pt")
