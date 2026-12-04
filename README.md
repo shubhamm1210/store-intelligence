@@ -20,11 +20,12 @@ The system processes retail CCTV footage and generates footfall, dwell-time, zon
 - Anomaly summaries and filtered event retrieval
 - FastAPI OpenAPI/Swagger documentation
 
-### Dashboard
-- KPI monitoring
-- Conversion-funnel visualization
-- Zone-level analytics
-- Anomaly alerts
+### React dashboard
+- React + Vite single-page application
+- Live KPI monitoring with API connection state
+- Conversion-funnel and zone-activity visualizations
+- Anomaly summaries and recent event feed
+- Responsive layout with keyboard focus and reduced-motion support
 
 ## Architecture
 
@@ -41,7 +42,7 @@ SQLite event store
     ↓
 FastAPI analytics endpoints
     ↓
-Streamlit dashboard
+React + Vite dashboard
 ```
 
 ## Repository structure
@@ -128,33 +129,36 @@ uvicorn main:app --reload --port 8000
 
 Open `http://localhost:8000/docs` for interactive API documentation.
 
-### 6. Run the dashboard
+### 6. Run the React dashboard
 
 In another terminal:
 
 ```bash
-cd dashboard
-pip install -r requirements.txt
-streamlit run app.py
+cd frontend
+npm install
+# Windows PowerShell
+$env:VITE_API_URL="http://localhost:8000"
+npm run dev
 ```
 
-Dashboard: `http://localhost:8501`.
+Open `http://localhost:5173`. The API allows this local origin by default. The frontend can also be built with `npm run build`.
 
 ## Docker Compose
 
-The repository includes separate Docker build configurations for the pipeline, API, and dashboard. The pipeline and API use a shared named volume for SQLite.
+The repository includes separate Docker build configurations for the pipeline, API, and React frontend. The pipeline and API use a shared named volume for SQLite.
 
 Place your video at `video/input.mp4`, then run:
 
 ```bash
-docker compose up --build -d api dashboard
+docker compose up --build -d api frontend
 docker compose run --rm pipeline
 ```
 
-The API is available at `http://localhost:8000/docs` and the dashboard at `http://localhost:8501`.
+The API is available at `http://localhost:8000/docs` and the React dashboard at `http://localhost:3000`.
 
 ## Tests
 
+The API creates the shared SQLite schema on startup, so a fresh deployment can return valid empty analytics instead of failing when the pipeline has not run yet. In local development, both services resolve the same default `pipeline/events.db` file. In Docker, set `EVENTS_DB=/data/events.db` for both services and mount the same volume.\n
 The counter tests use fake bounding-box tracks and mock event/database side effects. The funnel tests run the actual SQL against a temporary in-memory SQLite database. Neither test suite needs CCTV footage or pretrained model weights.
 
 ```bash

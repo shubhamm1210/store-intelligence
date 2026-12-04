@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  tests:
+  python-tests:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -25,7 +25,27 @@ jobs:
           python -m pip install -r pipeline/requirements-dev.txt
 
       - name: Check Python syntax
-        run: python -m py_compile pipeline/counter.py pipeline/benchmark.py api/routes/funnel.py
+        run: python -m py_compile pipeline/counter.py pipeline/benchmark.py api/main.py api/routes/funnel.py
 
       - name: Run unit and API tests
         run: python -m pytest -q pipeline/tests api/tests
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: Build React dashboard
+        run: npm run build

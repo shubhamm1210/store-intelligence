@@ -1,4 +1,5 @@
-# All services share the same SQLite database volume.
+# The pipeline and API share one durable SQLite volume.
+# Annotated output is also written to ./output on the host.
 volumes:
   db_data:
 
@@ -10,8 +11,12 @@ services:
     volumes:
       - db_data:/data
       - ./video:/video:ro
+      - ./output:/output
     environment:
       EVENTS_DB: /data/events.db
+      OUTPUT_VIDEO: /output/output.mp4
+      COUNTING_LINE_Y_RATIO: ${COUNTING_LINE_Y_RATIO:-0.55}
+      ENTRY_DIRECTION: ${ENTRY_DIRECTION:-top_to_bottom}
     command: ["python", "detector.py", "--source", "/video/input.mp4"]
     restart: "no"
 
@@ -23,6 +28,7 @@ services:
       - db_data:/data
     environment:
       EVENTS_DB: /data/events.db
+      ALLOWED_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
     ports:
       - "8000:8000"
     healthcheck:
@@ -32,14 +38,12 @@ services:
       retries: 3
     restart: unless-stopped
 
-  dashboard:
+  frontend:
     build:
-      context: ./dashboard
-    container_name: si_dashboard
-    environment:
-      API_BASE: http://api:8000
+      context: ./frontend
+    container_name: si_frontend
     ports:
-      - "8501:8501"
+      - "3000:80"
     depends_on:
       api:
         condition: service_healthy
