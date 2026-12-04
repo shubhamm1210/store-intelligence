@@ -1,6 +1,3 @@
-# routes/metrics.py — GET /metrics
-# Core business KPIs derived from pipeline events
-
 from fastapi import APIRouter
 from database import query, query_one
 
@@ -9,64 +6,85 @@ router = APIRouter()
 
 @router.get("/metrics")
 def get_metrics():
-    # Total entries and exits
+    # Keep KPI denominators consistent with the funnel: distinct track IDs
+    # that actually crossed the store-entry line.
     counts = query_one("""
         SELECT
-            SUM(CASE WHEN event_type = 'person_entered' THEN 1 ELSE 0 END) AS total_entries,
-            SUM(CASE WHEN event_type = 'person_exited'  THEN 1 ELSE 0 END) AS total_exits
+            COUNT(DISTINCT CASE WHEN event_type = 'person_entered' THEN track_id END) AS total_entries,
+            COUNT(DISTINCT CASE WHEN event_type = 'person_exited' THEN track_id END) AS total_exits
         FROM events
     """)
-
     total_entries = counts["total_entries"] or 0
-    total_exits   = counts["total_exits"]   or 0
-    currently_inside = max(0, total_entries - total_exits)
+    total_exits = counts["total_exits"] or 0
 
-    # Avg dwell time per person (seconds) from zone_dwell table
-    dwell = query_one("""
+    latest_states = query("""
+        SELECT e.track_id, e.event_type
+        FROM events e
+        JOIN (
+            SELECT track_id, MAX(id) AS latest_id
+            FROM events
+            WHERE event_type IN ('person_entered', 'person_exited')
+              AND track_id IS NOT NULL
+            GROUP BY track_id
+        ) latest ON latest.latest_id = e.id
+    """)
+    currently_inside = sum(1 for row in latest_states if row["event_type"] == "person_entered")
+
+    entered_tracks = """
+        SELECT DISTINCT track_id
+        FROM events
+        WHERE event_type = 'person_entered' AND track_id IS NOT NULL
+    """
+    dwell = query_one(f"""
         SELECT AVG(exited_at - entered_at) AS avg_dwell
         FROM zone_dwell
-        WHERE exited_at IS NOT NULL
+        WHERE exited_at IS NOT NULL AND track_id IN ({entered_tracks})
     """)
     avg_dwell_seconds = round(dwell["avg_dwell"] or 0, 1)
 
-    # Conversion rate — persons who reached cash_counter / total entries
-    # A "conversion" = track_id that had a zone_entered event for cash_counter
-    converters = query_one("""
+    converters = query_one(f"""
         SELECT COUNT(DISTINCT track_id) AS converted
         FROM events
-        WHERE event_type = 'zone_entered' AND zone = 'cash_counter'
+        WHERE event_type = 'zone_entered'
+          AND zone = 'cash_counter'
+          AND track_id IN ({entered_tracks})
     """)
     converted = converters["converted"] or 0
-    conversion_rate = round((converted / total_entries * 100), 1) if total_entries > 0 else 0.0
+    conversion_rate = round(converted / total_entries * 100, 1) if total_entries else 0.0
 
-    # Peak occupancy (max people inside at any point)
-    # Approximated by counting running total of entries - exits over time
-    events = query("""
-        SELECT event_type FROM events
-        WHERE event_type IN ('person_entered', 'person_exited')
-        ORDER BY timestamp
-    """)
-    peak = inside = 0
-    for e in events:
-        inside += 1 if e["event_type"] == "person_entered" else -1
-        peak = max(peak, inside)
-
-    # Zone popularity — top zones by visit count
-    zone_visits = query("""
-        SELECT zone, COUNT(*) AS visits
+    movement_events = query("""
+        SELECT event_type, track_id
         FROM events
-        WHERE event_type = 'zone_entered' AND zone IS NOT NULL
+        WHERE event_type IN ('person_entered', 'person_exited')
+          AND track_id IS NOT NULL
+        ORDER BY id
+    """)
+    inside_tracks = set()
+    peak = 0
+    for event in movement_events:
+        if event["event_type"] == "person_entered":
+            inside_tracks.add(event["track_id"])
+        else:
+            inside_tracks.discard(event["track_id"])
+        peak = max(peak, len(inside_tracks))
+
+    zone_visits = query(f"""
+        SELECT zone, COUNT(DISTINCT track_id) AS visits
+        FROM events
+        WHERE event_type = 'zone_entered'
+          AND zone IS NOT NULL
+          AND track_id IN ({entered_tracks})
         GROUP BY zone
         ORDER BY visits DESC
     """)
 
     return {
-        "total_entries":       total_entries,
-        "total_exits":         total_exits,
-        "currently_inside":    currently_inside,
-        "peak_occupancy":      peak,
-        "avg_dwell_seconds":   avg_dwell_seconds,
+        "total_entries": total_entries,
+        "total_exits": total_exits,
+        "currently_inside": currently_inside,
+        "peak_occupancy": peak,
+        "avg_dwell_seconds": avg_dwell_seconds,
         "conversion_rate_pct": conversion_rate,
-        "converted_count":     converted,
-        "zone_popularity":     zone_visits,
+        "converted_count": converted,
+        "zone_popularity": zone_visits,
     }
