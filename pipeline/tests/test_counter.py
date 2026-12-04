@@ -17,11 +17,11 @@ def counter_instance(monkeypatch):
     return counter.PersonCounter(frame_h=100, frame_w=100)
 
 
-def track(track_id, cy):
-    return (track_id, 10, cy - 5, 20, cy + 5)
+def track(track_id, foot_y):
+    return (track_id, 10, foot_y - 10, 20, foot_y)
 
 
-def test_downward_crossing_counts_one_entry(counter_instance):
+def test_downward_footpoint_crossing_counts_one_entry(counter_instance):
     pc = counter_instance
     pc.update([track(7, 40)], frame_no=1)
     pc.update([track(7, 60)], frame_no=2)
@@ -30,7 +30,7 @@ def test_downward_crossing_counts_one_entry(counter_instance):
     assert pc.currently_inside == 1
 
 
-def test_upward_crossing_counts_one_exit(counter_instance):
+def test_upward_footpoint_crossing_counts_one_exit(counter_instance):
     pc = counter_instance
     pc.update([track(7, 40)], frame_no=1)
     pc.update([track(7, 60)], frame_no=2)
@@ -48,7 +48,6 @@ def test_same_track_can_reenter_after_exit(counter_instance, monkeypatch):
     pc.update([track(7, 60)], frame_no=2)
     pc.update([track(7, 40)], frame_no=3)
     pc.update([track(7, 60)], frame_no=4)
-
     entries = [event for event in emitted if event[0][0] == "person_entered"]
     assert len(entries) == 2
     assert entries[0][1].get("re_entry") is None
@@ -78,4 +77,4 @@ def test_missing_active_track_is_counted_as_exit(counter_instance):
 
 def test_returns_zone_annotation(counter_instance):
     result = counter_instance.update([track(3, 20)], frame_no=1)
-    assert result == [(3, 10, 15, 20, 25, "skin_care")]
+    assert result == [(3, 10, 10, 20, 20, "skin_care")]
