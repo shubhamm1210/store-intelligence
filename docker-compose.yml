@@ -1,5 +1,5 @@
 # The pipeline and API share one durable SQLite volume.
-# The React frontend runs as a static Nginx site.
+# Annotated output is also written to ./output on the host.
 volumes:
   db_data:
 
@@ -11,8 +11,12 @@ services:
     volumes:
       - db_data:/data
       - ./video:/video:ro
+      - ./output:/output
     environment:
       EVENTS_DB: /data/events.db
+      OUTPUT_VIDEO: /output/output.mp4
+      COUNTING_LINE_Y_RATIO: ${COUNTING_LINE_Y_RATIO:-0.55}
+      ENTRY_DIRECTION: ${ENTRY_DIRECTION:-top_to_bottom}
     command: ["python", "detector.py", "--source", "/video/input.mp4"]
     restart: "no"
 
@@ -37,8 +41,6 @@ services:
   frontend:
     build:
       context: ./frontend
-      args:
-        VITE_API_URL: http://localhost:8000
     container_name: si_frontend
     ports:
       - "3000:80"
