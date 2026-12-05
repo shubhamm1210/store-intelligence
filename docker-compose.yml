@@ -6,7 +6,8 @@ volumes:
 services:
   pipeline:
     build:
-      context: ./pipeline
+      context: .
+      dockerfile: pipeline/Dockerfile
     container_name: si_pipeline
     volumes:
       - db_data:/data
@@ -22,7 +23,8 @@ services:
 
   api:
     build:
-      context: ./api
+      context: .
+      dockerfile: api/Dockerfile
     container_name: si_api
     volumes:
       - db_data:/data

@@ -79,6 +79,7 @@ store-intelligence/
 | `/funnel` | Entry, browsing, billing, and conversion stages |
 | `/zones/heatmap` | Zone traffic and dwell-time analysis |
 | `/anomalies` | Crowd, queue, and loitering events |
+| `/runs` | Processing runs and their status |
 | `/docs` | Interactive Swagger documentation |
 
 ## Local setup
@@ -156,6 +157,30 @@ docker compose run --rm pipeline
 
 The API is available at `http://localhost:8000/docs` and the React dashboard at `http://localhost:3000`.
 
+## Processing runs and media time
+
+Each detector invocation starts a new run, including when reprocessing the same source. Pass `--camera-id` or set `CAMERA_ID` to supply a stable camera label. The fallback is the sanitized filename stem or device label. Use explicit labels for streams or cameras that share a filename. Local paths are reduced to sanitized basenames and stream URLs are recorded as `stream`. Stored failures report a processing stage and exception type.
+
+```powershell
+# From the repository root, process a small sample without writing an annotated MP4.
+& .\.venv\Scripts\python.exe pipeline/detector.py --source "video/CAM 2.mp4" --camera-id "cam-2" --frame-step 3 --max-frames 100 --no-video
+```
+
+`--frame-step` samples every Nth source frame. `--max-frames` counts processed frames. Events retain their original zero-based frame index, video-relative `video_timestamp` in seconds, and UTC processing `timestamp`. Dwell and footage anomaly cooldowns use video time. The detector prefers increasing media timestamps and falls back to the original frame index divided by valid source FPS. If that fallback would move backwards after a valid media timestamp, it advances from the previous time at the source cadence. A run fails if its media clock cannot advance. Annotated output requires valid FPS.
+
+A run belongs to one camera, and tracker IDs can repeat across runs and cameras. `visit_id` is nullable and the current detector leaves it unset.
+
+### Selecting an analytics run
+
+- `GET /runs?limit=50&offset=0` lists runs newest-started first, including source properties, UTC start and finish, and `running`, `completed`, or `failed` status.
+- `/metrics`, `/funnel`, `/zones/heatmap`, and `/anomalies` default to the most recently finished successful run. Add `?run_id=<id>` to select another completed run.
+- Successful analytics responses retain their existing fields and add `run_id`, `camera_id`, and `run_status`. With no completed run, the API returns the existing empty response shape, null IDs, and `run_status: "no_completed_run"`. Zero values in that response describe the empty state.
+- An explicit unknown run returns HTTP 404 with `detail.run_status: "not_found"`. An explicit running or failed run returns HTTP 409 with its status and any recorded failure. A forced process termination can leave a run marked running. The default selection excludes it.
+- Anomaly rows include run and media time fields. Anomaly summaries count across types within the selected run, while the returned event list respects the optional type filter and limit.
+- The React dashboard retries a mixed-run refresh with one explicit run ID so its panels stay on the same run.
+
+On first use of a pre-run database, initialization moves the original `events` and `zone_dwell` tables to `legacy_events` and `legacy_zone_dwell` inside the same SQLite file. They remain available for inspection with their original values. New analytics read the run-scoped tables. The migration does not assign identities to ambiguous history or import `events.jsonl`.
+
 ## Tests
 
 The API creates the shared SQLite schema on startup, so a fresh deployment can return valid empty analytics instead of failing when the pipeline has not run yet. In local development, both services resolve the same default `pipeline/events.db` file. In Docker, set `EVENTS_DB=/data/events.db` for both services and mount the same volume.\n
@@ -171,7 +196,7 @@ GitHub Actions runs these checks on pushes and pull requests.
 
 ## Funnel semantics and validation status
 
-The current funnel counts **distinct tracker IDs** at each stage and caps later stages so they cannot exceed the preceding stage. This avoids repeated zone events inflating a track's count, but it is not a visit/session-level funnel: if a tracker ID represents multiple visits, those visits are currently merged.
+The current funnel counts **distinct tracker IDs within the selected run** at each stage and caps later stages so they cannot exceed the preceding stage. Repeated visits under the same tracker ID still merge, and the existing formulas do not require an ordered, same-visit sequence.
 
 A repeatable benchmark script is available:
 

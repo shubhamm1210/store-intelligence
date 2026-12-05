@@ -1,91 +1,103 @@
-# event_store.py — write structured events to SQLite
-# Simple replacement for Redis/Kafka at this scale.
-# Can be swapped for a message broker later without changing the event schema.
+"""Persist processing runs, events and dwell intervals in SQLite."""
 
-import sqlite3
 import json
-import time
-from datetime import datetime
-from config import EVENTS_DB
+import re
+import sys
+from pathlib import Path, PurePosixPath
+from uuid import uuid4
+
+# Keep the existing `python pipeline/detector.py` entry point.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from store_db import connect, database_path, init_schema, utc_now
 
 
-def get_conn():
-    conn = sqlite3.connect(EVENTS_DB, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    return conn
+def source_filename(source):
+    if isinstance(source, int):
+        return f"device-{source}"
+    source = str(source)
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]+:", source):
+        # URL paths and query parameters can also contain credentials.
+        return "stream"
+    name = PurePosixPath(source.replace("\\", "/")).name
+    return re.sub(r"[^a-zA-Z0-9 ._-]", "_", name).strip(" .")[:255] or "video"
 
 
-def init_db():
-    """Create tables if they don't exist."""
-    conn = get_conn()
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS events (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            event_type  TEXT    NOT NULL,
-            track_id    INTEGER,
-            zone        TEXT,
-            timestamp   TEXT    NOT NULL,
-            frame_no    INTEGER,
-            metadata    TEXT            -- JSON blob for extra fields
-        );
+class RunStore:
+    def __init__(self, source, camera_id=None, path=None):
+        self.path = database_path() if path is None else path
+        self.run_id = uuid4().hex
+        filename = source_filename(source)
+        if camera_id is not None and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 ._-]{0,127}", camera_id):
+            raise ValueError("Camera ID must be a short label using letters, digits, spaces, dots, underscores or hyphens")
+        self.camera_id = camera_id or Path(filename).stem[:128] or "camera"
+        init_schema(self.path)
+        with connect(self.path) as conn:
+            conn.execute(
+                """INSERT INTO processing_runs (run_id, camera_id, source_filename, started_at, status)
+                   VALUES (?, ?, ?, ?, 'running')""",
+                (self.run_id, self.camera_id, filename, utc_now()),
+            )
+            payload = self._insert_event(conn, "pipeline_started")
+        print(json.dumps(payload))
 
-        CREATE TABLE IF NOT EXISTS zone_dwell (
-            track_id    INTEGER NOT NULL,
-            zone        TEXT    NOT NULL,
-            entered_at  REAL    NOT NULL,   -- unix timestamp
-            exited_at   REAL,
-            PRIMARY KEY (track_id, zone, entered_at)
-        );
+    def set_source_properties(self, fps, width, height):
+        with connect(self.path) as conn:
+            conn.execute(
+                """UPDATE processing_runs SET source_fps = ?, width = ?, height = ?
+                   WHERE run_id = ? AND status = 'running'""",
+                (fps, width, height, self.run_id),
+            )
 
-        CREATE INDEX IF NOT EXISTS idx_events_type      ON events(event_type);
-        CREATE INDEX IF NOT EXISTS idx_events_track     ON events(track_id);
-        CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
-    """)
-    conn.commit()
-    conn.close()
+    def finish(self, *, failure=None, **summary):
+        status = "failed" if failure is not None else "completed"
+        timestamp = utc_now()
+        with connect(self.path) as conn:
+            event_type = "pipeline_failed" if failure is not None else "pipeline_finished"
+            payload = self._insert_event(conn, event_type, timestamp=timestamp, **summary)
+            result = conn.execute(
+                """UPDATE processing_runs SET status = ?, finished_at = ?, failure = ?
+                   WHERE run_id = ? AND status = 'running'""",
+                (status, timestamp, failure, self.run_id),
+            )
+            if result.rowcount != 1:
+                raise RuntimeError("Processing run is already closed")
+        print(json.dumps(payload))
 
-
-def emit(event_type: str, track_id: int = None, zone: str = None,
-         frame_no: int = None, **extra):
-    """
-    Persist one event and also print it as JSON to stdout.
-    event_type examples: person_entered, person_exited,
-                         zone_entered, zone_exited,
-                         anomaly_crowd, anomaly_loiter, anomaly_queue
-    """
-    ts = datetime.utcnow().isoformat() + "Z"
-    payload = {
-        "event_type": event_type,
-        "track_id":   track_id,
-        "zone":       zone,
-        "timestamp":  ts,
-        "frame_no":   frame_no,
-        **extra,
-    }
-    # stdout — useful for log pipelines / debugging
-    print(json.dumps(payload))
-
-    conn = get_conn()
-    conn.execute(
-        "INSERT INTO events (event_type, track_id, zone, timestamp, frame_no, metadata) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (event_type, track_id, zone, ts, frame_no, json.dumps(extra) if extra else None)
-    )
-    conn.commit()
-    conn.close()
-
-
-def update_dwell(track_id: int, zone: str, entered_at: float, exited_at: float = None):
-    conn = get_conn()
-    if exited_at is None:
+    def _insert_event(self, conn, event_type, track_id=None, zone=None, frame_no=None,
+                      video_timestamp=None, visit_id=None, timestamp=None, **extra):
+        timestamp = timestamp or utc_now()
         conn.execute(
-            "INSERT OR IGNORE INTO zone_dwell (track_id, zone, entered_at) VALUES (?,?,?)",
-            (track_id, zone, entered_at)
+            """INSERT INTO events
+               (run_id, camera_id, event_type, track_id, visit_id, zone, timestamp, frame_no, video_timestamp, metadata)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (self.run_id, self.camera_id, event_type, track_id, visit_id, zone,
+             timestamp, frame_no, video_timestamp, json.dumps(extra) if extra else None),
         )
-    else:
-        conn.execute(
-            "UPDATE zone_dwell SET exited_at=? WHERE track_id=? AND zone=? AND entered_at=?",
-            (exited_at, track_id, zone, entered_at)
-        )
-    conn.commit()
-    conn.close()
+        return {
+            "run_id": self.run_id, "camera_id": self.camera_id, "event_type": event_type,
+            "track_id": track_id, "visit_id": visit_id, "zone": zone, "timestamp": timestamp,
+            "frame_no": frame_no, "video_timestamp": video_timestamp, **extra,
+        }
+
+    def emit(self, event_type, **fields):
+        with connect(self.path) as conn:
+            payload = self._insert_event(conn, event_type, **fields)
+        print(json.dumps(payload))
+
+    def update_dwell(self, track_id, zone, entered_at, exited_at=None):
+        with connect(self.path) as conn:
+            if exited_at is None:
+                conn.execute(
+                    """INSERT INTO zone_dwell (run_id, camera_id, track_id, zone, entered_at)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (self.run_id, self.camera_id, track_id, zone, entered_at),
+                )
+            else:
+                result = conn.execute(
+                    """UPDATE zone_dwell SET exited_at = ?
+                       WHERE run_id = ? AND track_id = ? AND zone = ? AND entered_at = ?
+                         AND exited_at IS NULL""",
+                    (exited_at, self.run_id, track_id, zone, entered_at),
+                )
+                if result.rowcount != 1:
+                    raise RuntimeError("No open dwell interval for this run and track")

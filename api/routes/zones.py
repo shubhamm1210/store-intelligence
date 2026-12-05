@@ -1,11 +1,13 @@
 from fastapi import APIRouter
-from database import query
+from routes.runs import RunAnalytics
 
 router = APIRouter()
 
 
 @router.get("/zones/heatmap")
-def get_zone_heatmap():
+def get_zone_heatmap(run_id: str | None = None):
+    scope = RunAnalytics(run_id)
+    query = scope.query
     # Only visitors who crossed the configured store-entry line contribute
     # to in-store zone analytics.
     entered_tracks = """
@@ -46,4 +48,4 @@ def get_zone_heatmap():
             "avg_dwell_seconds": zone_dwell.get("avg_dwell_seconds", 0),
             "max_dwell_seconds": zone_dwell.get("max_dwell_seconds", 0),
         })
-    return {"zones": result}
+    return {**scope.selection, "zones": result}

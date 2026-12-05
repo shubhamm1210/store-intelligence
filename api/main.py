@@ -10,6 +10,7 @@ from routes.metrics import router as metrics_router
 from routes.funnel import router as funnel_router
 from routes.anomalies import router as anomalies_router
 from routes.zones import router as zones_router
+from routes.runs import router as runs_router
 from database import init_db, query_one
 
 # Ensure the shared event schema exists before the first dashboard request.
@@ -38,6 +39,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(runs_router, tags=["Runs"])
 app.include_router(metrics_router, tags=["Metrics"])
 app.include_router(funnel_router, tags=["Funnel"])
 app.include_router(anomalies_router, tags=["Anomalies"])
@@ -56,5 +58,5 @@ def root():
         "service": "Store Intelligence API",
         "version": "2.0.0",
         "docs": "/docs",
-        "endpoints": ["/metrics", "/funnel", "/anomalies", "/zones/heatmap", "/health"],
+        "endpoints": ["/metrics", "/funnel", "/anomalies", "/zones/heatmap", "/runs", "/health"],
     }

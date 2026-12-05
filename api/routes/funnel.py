@@ -1,11 +1,13 @@
 from fastapi import APIRouter
-from database import query_one
+from routes.runs import RunAnalytics
 
 router = APIRouter()
 
 
 @router.get("/funnel")
-def get_funnel():
+def get_funnel(run_id: str | None = None):
+    scope = RunAnalytics(run_id)
+    query_one = scope.query_one
 
     # Stage 1: entered store
     s1 = query_one("""
@@ -67,6 +69,7 @@ def get_funnel():
         return round(max(0.0, min(100.0, value)), 1)
 
     return {
+        **scope.selection,
         "stages": [
             {
                 "stage": "entered",

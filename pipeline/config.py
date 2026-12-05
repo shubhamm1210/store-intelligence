@@ -1,9 +1,8 @@
 import os
-from pathlib import Path
 
+CAMERA_ID = os.getenv("CAMERA_ID")
 VIDEO_SOURCE = os.getenv("VIDEO_SOURCE", "input.mp4")
 OUTPUT_VIDEO = os.getenv("OUTPUT_VIDEO", "output.mp4")
-EVENTS_DB = os.getenv("EVENTS_DB", str(Path(__file__).resolve().parent / "events.db"))
 
 MODEL_NAME = os.getenv("MODEL_NAME", "yolov8n.pt")
 CONFIDENCE = float(os.getenv("YOLO_CONFIDENCE", "0.4"))

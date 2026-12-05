@@ -16,10 +16,29 @@ const ANOMALY_META = {
   anomaly_queue: { label: "Queue buildup", tone: "purple" }
 };
 
-async function getJson(path) {
-  const response = await fetch(`${API_BASE}${path}`, { headers: { Accept: "application/json" } });
+async function getJson(path, runId) {
+  const runQuery = runId ? `${path.includes("?") ? "&" : "?"}run_id=${encodeURIComponent(runId)}` : "";
+  const response = await fetch(`${API_BASE}${path}${runQuery}`, { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`API request failed (${response.status})`);
   return response.json();
+}
+
+function fetchAnalytics(runId) {
+  return Promise.all([
+    getJson("/metrics", runId), getJson("/funnel", runId),
+    getJson("/zones/heatmap", runId), getJson("/anomalies?limit=30", runId)
+  ]);
+}
+
+async function loadAnalytics() {
+  let results = await fetchAnalytics();
+  const runId = results.find((result) => result.run_id)?.run_id;
+  if (runId && results.some((result) => result.run_id !== runId)) {
+    // A run can complete between parallel requests. Repeat with a single selection.
+    results = await fetchAnalytics(runId);
+  }
+  const [metrics, funnel, heatmap, anomalies] = results;
+  return { metrics, funnel, heatmap, anomalies };
 }
 
 function MetricCard({ icon: Icon, label, value, note, accent }) {
@@ -57,11 +76,7 @@ function App() {
   const refresh = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
     try {
-      const [metrics, funnel, heatmap, anomalies] = await Promise.all([
-        getJson("/metrics"), getJson("/funnel"),
-        getJson("/zones/heatmap"), getJson("/anomalies?limit=30")
-      ]);
-      setData({ metrics, funnel, heatmap, anomalies });
+      setData(await loadAnalytics());
       setStatus("connected");
       setError("");
       setLastUpdated(new Date());

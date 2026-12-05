@@ -10,11 +10,13 @@
 import argparse
 import cv2
 import time
-from pathlib import Path
+from contextlib import ExitStack
+from itertools import count
 from ultralytics import YOLO
 
 import config
-from event_store import init_db, emit
+from event_store import RunStore
+from media_clock import MediaClock
 from counter import PersonCounter
 
 
@@ -89,99 +91,98 @@ def draw_overlay(frame, tracks_annotated, counter, fps_actual):
     return frame
 
 
-def run(source, write_video: bool = True, max_frames: int = None):
-    # ── Init ────────────────────────────────────────────────────────
-    init_db()
-    model = YOLO(config.MODEL_NAME)
-    cap   = cv2.VideoCapture(source)
-
-    if not cap.isOpened():
-        raise RuntimeError(f"Cannot open video source: {source}")
-
-    fw  = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    fh  = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-
-    counter = PersonCounter(frame_h=fh, frame_w=fw)
-
-    writer = None
-    if write_video:
-        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-        writer = cv2.VideoWriter(config.OUTPUT_VIDEO, fourcc, fps, (fw, fh))
-
-    emit("pipeline_started", metadata={"source": str(source), "resolution": f"{fw}x{fh}"})
-
-    frame_no  = 0
-    t_prev    = time.time()
-    fps_actual = fps
-
-    print(f"[detector] Running on {fw}x{fh} @ {fps:.1f} fps — source: {source}")
-    print(f"[detector] Counting line at y={counter.line_y}px  ({config.COUNTING_LINE_Y_RATIO*100:.0f}% of frame)")
-
+def run(source, write_video: bool = True, max_frames: int | None = None, *,
+        camera_id: str | None = None, frame_step: int = 1):
+    store = RunStore(source, camera_id)
+    processed = 0
+    stage = "configuration"
     try:
-        while True:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            if max_frames and frame_no >= max_frames:
-                break
+        if frame_step < 1 or (max_frames is not None and max_frames < 1):
+            raise ValueError("Frame step and maximum frames must be positive")
+        with ExitStack() as resources:
+            stage = "opening video"
+            cap = cv2.VideoCapture(source)
+            resources.callback(cap.release)
+            if not cap.isOpened():
+                raise RuntimeError("Cannot open video source")
 
-            # ── YOLOv8 track (ByteTrack built-in) ───────────────────
-            results = model.track(
-                frame,
-                persist      = True,
-                tracker      = "bytetrack.yaml",
-                classes      = [0],           # 0 = person only
-                conf         = config.CONFIDENCE,
-                iou          = config.IOU,
-                device       = config.DEVICE,
-                verbose      = False,
-            )
+            clock = MediaClock(cap.get(cv2.CAP_PROP_FPS))
+            counter = writer = model = None
+            previous_processing_time = time.perf_counter()
 
-            # ── Extract tracks ───────────────────────────────────────
-            raw_tracks = []
-            if results[0].boxes.id is not None:
-                for box, tid in zip(results[0].boxes.xyxy, results[0].boxes.id):
-                    x1, y1, x2, y2 = box.tolist()
-                    raw_tracks.append((int(tid), x1, y1, x2, y2))
+            for frame_no in count():
+                if max_frames is not None and processed >= max_frames:
+                    break
+                stage = "reading video"
+                ok, frame = cap.read()
+                if not ok:
+                    if processed == 0:
+                        raise RuntimeError("Video contains no readable frames")
+                    break
+                if frame_no % frame_step:
+                    continue
 
-            # ── Count + zone logic ───────────────────────────────────
-            annotated = counter.update(raw_tracks, frame_no)
+                if counter is None:
+                    height, width = frame.shape[:2]
+                    store.set_source_properties(clock.fps, width, height)
+                    counter = PersonCounter(frame_h=height, frame_w=width, store=store)
+                    if write_video:
+                        stage = "opening annotated output"
+                        if clock.fps is None:
+                            raise ValueError("Annotated output requires a valid source FPS")
+                        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+                        writer = cv2.VideoWriter(config.OUTPUT_VIDEO, fourcc, clock.fps / frame_step,
+                                                 (width, height))
+                        resources.callback(writer.release)
+                        if not writer.isOpened():
+                            raise RuntimeError("Cannot open annotated output")
+                    stage = "loading model"
+                    model = YOLO(config.MODEL_NAME)
 
-            # ── FPS calc ─────────────────────────────────────────────
-            now = time.time()
-            fps_actual = 1.0 / max(now - t_prev, 1e-6)
-            t_prev = now
+                stage = "resolving media timestamp"
+                video_timestamp = clock.timestamp(frame_no, cap.get(cv2.CAP_PROP_POS_MSEC))
+                stage = "tracking"
+                results = model.track(
+                    frame, persist=True, tracker="bytetrack.yaml", classes=[0],
+                    conf=config.CONFIDENCE, iou=config.IOU, device=config.DEVICE, verbose=False,
+                )
+                raw_tracks = []
+                if results[0].boxes.id is not None:
+                    for box, tid in zip(results[0].boxes.xyxy, results[0].boxes.id):
+                        raw_tracks.append((int(tid), *box.tolist()))
 
-            # ── Draw + write ─────────────────────────────────────────
-            vis = draw_overlay(frame, annotated, counter, fps_actual)
-            if writer:
-                writer.write(vis)
+                stage = "storing analytics"
+                annotated = counter.update(raw_tracks, frame_no, video_timestamp)
+                now = time.perf_counter()
+                if writer is not None:
+                    stage = "writing annotated output"
+                    fps_actual = 1.0 / max(now - previous_processing_time, 1e-6)
+                    writer.write(draw_overlay(frame, annotated, counter, fps_actual))
+                previous_processing_time = now
+                processed += 1
 
-            frame_no += 1
-            if frame_no % 100 == 0:
-                print(f"[detector] frame={frame_no}  in={counter.total_entries}  "
-                      f"out={counter.total_exits}  inside={counter.currently_inside}")
-
-    finally:
-        cap.release()
-        if writer:
-            writer.release()
-        emit("pipeline_finished",
-             total_entries=counter.total_entries,
-             total_exits=counter.total_exits,
-             frames_processed=frame_no)
-        print(f"\n[detector] Done. frames={frame_no}  entries={counter.total_entries}  exits={counter.total_exits}")
-        if write_video:
-            print(f"[detector] Output saved → {config.OUTPUT_VIDEO}")
+            stage = "closing video resources"
+    except BaseException as exc:
+        # Library exceptions may include absolute paths, URLs, or credentials.
+        failure = f"{stage}: {type(exc).__name__}"
+        store.finish(failure=failure, frames_processed=processed)
+        if isinstance(exc, KeyboardInterrupt):
+            raise
+        raise RuntimeError(f"Run {store.run_id} failed ({failure})") from None
+    store.finish(total_entries=counter.total_entries, total_exits=counter.total_exits,
+                 frames_processed=processed)
+    return store.run_id
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Store Intelligence — Detection Pipeline")
-    parser.add_argument("--source",    default=config.VIDEO_SOURCE, help="Video file or camera index")
-    parser.add_argument("--no-video",  action="store_true",         help="Skip writing output video")
-    parser.add_argument("--max-frames",type=int, default=None,      help="Stop after N frames (for testing)")
+    parser = argparse.ArgumentParser(description="Store Intelligence detection pipeline")
+    parser.add_argument("--source", default=config.VIDEO_SOURCE, help="Video file or camera index")
+    parser.add_argument("--camera-id", default=config.CAMERA_ID, help="Stable camera label")
+    parser.add_argument("--no-video", action="store_true", help="Skip writing output video")
+    parser.add_argument("--max-frames", type=int, help="Maximum number of frames to process")
+    parser.add_argument("--frame-step", type=int, default=1, help="Process every Nth source frame")
     args = parser.parse_args()
 
     src = int(args.source) if str(args.source).isdigit() else args.source
-    run(src, write_video=not args.no_video, max_frames=args.max_frames)
+    run(src, write_video=not args.no_video, max_frames=args.max_frames,
+        camera_id=args.camera_id, frame_step=args.frame_step)

@@ -1,5 +1,4 @@
-import time
-from event_store import emit, update_dwell
+from functools import partial
 from zone_mapper import get_zone
 from config import (
     COUNTING_LINE_Y_RATIO, ENTRY_DIRECTION, DWELL_SECONDS,
@@ -8,7 +7,8 @@ from config import (
 
 
 class PersonCounter:
-    def __init__(self, frame_h: int, frame_w: int):
+    def __init__(self, frame_h: int, frame_w: int, store):
+        self.store = store
         self.line_y = int(frame_h * COUNTING_LINE_Y_RATIO)
         self.frame_h = frame_h
         self.frame_w = frame_w
@@ -19,11 +19,12 @@ class PersonCounter:
         self.total_exits = 0
         self.zone_entry_time: dict[int, dict[str, float]] = {}
         self.current_zone: dict[int, str] = {}
-        self._last_crowd_alert = 0.0
-        self._last_queue_alert = 0.0
+        self._last_crowd_alert = float("-inf")
+        self._last_queue_alert = float("-inf")
 
-    def update(self, tracks: list, frame_no: int):
-        now = time.time()
+    def update(self, tracks: list, frame_no: int, video_timestamp: float):
+        now = video_timestamp
+        emit = partial(self.store.emit, frame_no=frame_no, video_timestamp=now)
         seen_ids = set()
         annotated = []
         cash_counter_count = 0
@@ -51,16 +52,16 @@ class PersonCounter:
                     self.exited.discard(tid)
                     self.total_entries += 1
                     emit("person_entered", track_id=tid, zone=zone,
-                         frame_no=frame_no, re_entry=True)
+                         re_entry=True)
                 elif crossed_entry and tid not in self.active:
                     self.active.add(tid)
                     self.total_entries += 1
-                    emit("person_entered", track_id=tid, zone=zone, frame_no=frame_no)
+                    emit("person_entered", track_id=tid, zone=zone)
                 elif crossed_exit and tid in self.active:
                     self.active.discard(tid)
                     self.exited.add(tid)
                     self.total_exits += 1
-                    emit("person_exited", track_id=tid, zone=zone, frame_no=frame_no)
+                    emit("person_exited", track_id=tid, zone=zone)
 
             self.prev_cy[tid] = foot_y
 
@@ -68,18 +69,18 @@ class PersonCounter:
             if previous_zone != zone:
                 if previous_zone and tid in self.zone_entry_time:
                     entered_at = self.zone_entry_time[tid].pop(previous_zone, None)
-                    if entered_at:
+                    if entered_at is not None:
                         dwell = now - entered_at
-                        update_dwell(tid, previous_zone, entered_at, now)
+                        self.store.update_dwell(tid, previous_zone, entered_at, now)
                         emit("zone_exited", track_id=tid, zone=previous_zone,
-                             frame_no=frame_no, dwell_seconds=round(dwell, 1))
+                             dwell_seconds=round(dwell, 1))
                         if dwell >= DWELL_SECONDS:
                             emit("anomaly_loiter", track_id=tid, zone=previous_zone,
-                                 frame_no=frame_no, dwell_seconds=round(dwell, 1))
+                                 dwell_seconds=round(dwell, 1))
                 self.current_zone[tid] = zone
                 self.zone_entry_time.setdefault(tid, {})[zone] = now
-                update_dwell(tid, zone, now)
-                emit("zone_entered", track_id=tid, zone=zone, frame_no=frame_no)
+                self.store.update_dwell(tid, zone, now)
+                emit("zone_entered", track_id=tid, zone=zone)
 
             annotated.append((tid, x1, y1, x2, y2, zone))
 
@@ -91,15 +92,16 @@ class PersonCounter:
                 self.total_exits += 1
                 emit("person_exited", track_id=tid,
                      zone=self.current_zone.get(tid, "unknown"),
-                     frame_no=frame_no, reason="track_lost")
+                     reason="track_lost")
             del self.prev_cy[tid]
             self.current_zone.pop(tid, None)
+            self.zone_entry_time.pop(tid, None)
 
         if len(tracks) >= CROWD_THRESHOLD and now - self._last_crowd_alert > 10:
-            emit("anomaly_crowd", frame_no=frame_no, count=len(tracks))
+            emit("anomaly_crowd", count=len(tracks))
             self._last_crowd_alert = now
         if cash_counter_count >= QUEUE_THRESHOLD and now - self._last_queue_alert > 15:
-            emit("anomaly_queue", frame_no=frame_no, count=cash_counter_count,
+            emit("anomaly_queue", count=cash_counter_count,
                  zone="cash_counter")
             self._last_queue_alert = now
         return annotated

@@ -1,11 +1,13 @@
 from fastapi import APIRouter
-from database import query, query_one
+from routes.runs import RunAnalytics
 
 router = APIRouter()
 
 
 @router.get("/metrics")
-def get_metrics():
+def get_metrics(run_id: str | None = None):
+    scope = RunAnalytics(run_id)
+    query, query_one = scope.query, scope.query_one
     # Keep KPI denominators consistent with the funnel: distinct track IDs
     # that actually crossed the store-entry line.
     counts = query_one("""
@@ -79,6 +81,7 @@ def get_metrics():
     """)
 
     return {
+        **scope.selection,
         "total_entries": total_entries,
         "total_exits": total_exits,
         "currently_inside": currently_inside,

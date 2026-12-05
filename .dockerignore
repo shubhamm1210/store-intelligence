@@ -1,0 +1,13 @@
+**
+!store_db.py
+!api/
+api/**
+!api/*.py
+!api/requirements.txt
+!api/routes/
+api/routes/**
+!api/routes/*.py
+!pipeline/
+pipeline/**
+!pipeline/*.py
+!pipeline/requirements.txt

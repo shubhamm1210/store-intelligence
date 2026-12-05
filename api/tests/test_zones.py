@@ -1,26 +1,18 @@
-import sys
-from pathlib import Path
-
-API_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(API_DIR))
-
-from routes import zones  # noqa: E402
+from conftest import add_event
+from routes import zones
 
 
-def test_zone_heatmap_returns_only_entered_tracks(monkeypatch):
-    def query(sql, params=()):
-        if "FROM events e" in sql:
-            assert "event_type = 'person_entered'" in sql
-            return [{"zone": "cash_counter", "unique_visitors": 1, "total_visits": 2}]
-        assert "track_id IN" in sql
-        return [{
-            "zone": "cash_counter",
-            "avg_dwell_seconds": 4.2,
-            "max_dwell_seconds": 7.0,
-            "dwell_records": 1,
-        }]
+def test_zone_heatmap_returns_only_entered_tracks(run_factory):
+    run = run_factory()
+    add_event(run, "person_entered", 1)
+    add_event(run, "zone_entered", 1, "cash_counter")
+    add_event(run, "zone_entered", 1, "cash_counter")
+    add_event(run, "zone_entered", 2, "cash_counter")
+    for track_id, entered_at, exited_at in [(1, 0, 1.4), (1, 2, 9), (2, 0, 50)]:
+        run.update_dwell(track_id, "cash_counter", entered_at)
+        run.update_dwell(track_id, "cash_counter", entered_at, exited_at)
+    run.finish()
 
-    monkeypatch.setattr(zones, "query", query)
     result = zones.get_zone_heatmap()
     assert result["zones"] == [{
         "zone": "cash_counter",
