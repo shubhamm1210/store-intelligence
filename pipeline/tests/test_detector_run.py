@@ -107,3 +107,55 @@ def test_unusable_media_clock_marks_run_failed_with_safe_diagnostics(detector, m
         assert (run["status"], run["source_fps"], run["source_filename"]) == ("failed", None, "stream")
         assert run["failure"] == "resolving media timestamp: ValueError"
         assert conn.execute("SELECT event_type FROM events ORDER BY id DESC").fetchone()[0] == "pipeline_failed"
+
+
+@pytest.mark.parametrize(("width", "later_width", "status"), [
+    (100, 100, "completed"), (101, 100, "failed"), (100, 101, "failed"),
+])
+def test_versioned_scene_checks_real_dimensions_and_persists_review(
+    detector, monkeypatch, tmp_path, width, later_width, status,
+):
+    path = tmp_path / "events.db"
+    monkeypatch.setenv("EVENTS_DB", str(path))
+
+    class SceneCapture(Capture):
+        def read(self):
+            ok, frame = super().read()
+            if ok and self.index > 0:
+                frame.shape = (100, later_width, 3)
+            return ok, frame
+
+    detector.cv2.VideoCapture = lambda source: SceneCapture(20, [0, 50])
+    model_calls = []
+
+    def model_loader(name):
+        model_calls.append(name)
+        return Tracker()
+
+    monkeypatch.setattr(detector, "YOLO", model_loader)
+    camera = tmp_path / "scene.json"
+    camera.write_text(json.dumps({
+        "schema_version": 1, "camera_id": "cam-a",
+        "source_dimensions": {"width": width, "height": 100},
+        "regions": [{"id": "browse", "type": "browsing", "polygon": [[0, 0], [1, 0], [1, 1], [0, 1]]}],
+        "provenance": {"kind": "model", "provider": "fixture"},
+        "review": {"status": "proposed"},
+    }))
+    kwargs = dict(write_video=False, camera_id="cam-a", camera_config=camera)
+    if status == "failed":
+        with pytest.raises(RuntimeError, match="validating camera configuration"):
+            detector.run("clip.mp4", **kwargs)
+    else:
+        detector.run("clip.mp4", **kwargs)
+
+    with connect(path) as conn:
+        run = conn.execute("SELECT * FROM processing_runs").fetchone()
+        assert (run["status"], run["width"], run["height"]) == (status, 100, 100)
+        if status == "completed":
+            analytics = json.loads(run["analytics_config"])
+            assert model_calls
+            assert analytics["scene"]["review_status"] == "proposed"
+            assert not any(analytics["capabilities"].values())
+            assert not conn.execute("SELECT 1 FROM events WHERE event_type LIKE 'zone_%'").fetchone()
+        else:
+            assert bool(model_calls) == (width == 100)

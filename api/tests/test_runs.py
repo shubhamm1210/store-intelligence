@@ -106,3 +106,19 @@ def test_default_selects_latest_completion_and_reports_other_statuses(client, ru
     assert failed_result["failure"] == "opening video: RuntimeError"
     assert failed_result["source_filename"] == "stream"
     assert not any(secret in str(listing) for secret in ("password", "token=secret", "rtsp://"))
+
+
+def test_scene_review_status_remains_visible_with_unsupported_analytics(client, run_factory):
+    from geometry import CameraGeometry
+
+    run = run_factory()
+    metadata = {"schema_version": 1, "review_status": "reviewed", "provenance": {"kind": "model", "provider": "fixture"}}
+    run.set_analytics_config(CameraGeometry(), scene=metadata)
+    complete_observation(run)
+    listed, = client.get("/runs").json()["runs"]
+    assert listed["scene"] == metadata
+    metrics = client.get("/metrics").json()
+    assert metrics["scene"] == metadata
+    assert metrics["total_entries"] is None
+    assert metrics["availability"]["entrance_crossings"]["status"] == "unsupported"
+    assert metrics["availability"]["entrance_crossings"]["reason"] == "Scene calibration requires human approval."

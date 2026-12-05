@@ -48,11 +48,14 @@ class RunStore:
                 (fps, width, height, self.run_id),
             )
 
-    def set_analytics_config(self, geometry):
+    def set_analytics_config(self, geometry, *, scene=None):
+        config = geometry.analytics_config()
+        if scene is not None:
+            config["scene"] = scene
         with connect(self.path) as conn:
             conn.execute(
                 "UPDATE processing_runs SET analytics_config = ? WHERE run_id = ? AND status = 'running'",
-                (json.dumps(geometry.analytics_config()), self.run_id),
+                (json.dumps(config), self.run_id),
             )
 
     def finish(self, *, failure=None, **summary):

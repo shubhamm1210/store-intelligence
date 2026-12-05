@@ -7,7 +7,11 @@ def availability(scope, capability, has_observations=True, reason="There are no 
     if scope.run_id is None:
         return {"status": "insufficient_observations", "reason": "No completed run is available."}
     if not scope.capabilities.get(capability):
-        return {"status": "unsupported", "reason": "The selected run lacks the required camera configuration."}
+        scene = scope.config.get("scene")
+        reason = ("Scene calibration requires human approval."
+                  if scene and scene["review_status"] != "approved"
+                  else "The selected run lacks the required camera configuration.")
+        return {"status": "unsupported", "reason": reason}
     if not has_observations:
         return {"status": "insufficient_observations", "reason": reason}
     return {"status": "available"}

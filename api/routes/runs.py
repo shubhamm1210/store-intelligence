@@ -23,6 +23,7 @@ def list_runs(limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)
     for run in runs:
         config = json.loads(run.pop("analytics_config") or "{}")
         run["capabilities"] = config.get("capabilities", {})
+        run["scene"] = config.get("scene")
     return {"runs": runs}
 
 
@@ -53,6 +54,7 @@ class RunAnalytics:
             "camera_id": run["camera_id"] if run is not None else None,
             "run_status": "completed" if run is not None else "no_completed_run",
             "capabilities": self.capabilities,
+            "scene": self.config.get("scene"),
         }
 
     def query(self, sql, **params):

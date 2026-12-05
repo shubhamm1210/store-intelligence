@@ -20,7 +20,7 @@ import config
 from event_store import RunStore
 from media_clock import MediaClock
 from counter import PersonCounter
-from geometry import CameraGeometry
+from scene import SceneConfiguration, parse_camera_settings, reject_duplicate_fields
 
 
 # ── Colour palette for track IDs ────────────────────────────────────────────
@@ -97,9 +97,9 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
     try:
         if frame_step < 1 or (max_frames is not None and max_frames < 1):
             raise ValueError("Frame step and maximum frames must be positive")
-        settings = json.loads(Path(camera_config).read_text(encoding="utf-8-sig")) if camera_config else {}
-        geometry = CameraGeometry.from_mapping(settings)
-        store.set_analytics_config(geometry)
+        data = json.loads(Path(camera_config).read_text(encoding="utf-8-sig"),
+                          object_pairs_hook=reject_duplicate_fields) if camera_config else {}
+        settings = parse_camera_settings(data)
         with ExitStack() as resources:
             stage = "opening video"
             cap = cv2.VideoCapture(source)
@@ -126,6 +126,13 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                 if counter is None:
                     height, width = frame.shape[:2]
                     store.set_source_properties(clock.fps, width, height)
+                    stage = "validating camera configuration"
+                    if isinstance(settings, SceneConfiguration):
+                        geometry = settings.analytics_geometry(store.camera_id, width, height)
+                        store.set_analytics_config(geometry, scene=settings.metadata())
+                    else:
+                        geometry = settings
+                        store.set_analytics_config(geometry)
                     counter = PersonCounter(frame_h=height, frame_w=width, store=store, geometry=geometry)
                     if write_video:
                         stage = "opening annotated output"
@@ -139,6 +146,9 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                             raise RuntimeError("Cannot open annotated output")
                     stage = "loading model"
                     model = YOLO(config.MODEL_NAME)
+                elif isinstance(settings, SceneConfiguration) and frame.shape[:2] != (height, width):
+                    stage = "validating camera configuration"
+                    raise ValueError("Decoded source dimensions changed during the run")
 
                 stage = "resolving media timestamp"
                 video_timestamp = clock.timestamp(frame_no, cap.get(cv2.CAP_PROP_POS_MSEC))

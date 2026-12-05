@@ -18,6 +18,7 @@ frontend/dist/
 *.sqlite3-*
 video/
 output/
+/.scene-inspection/
 output.mp4
 *.mp4
 *.zip
