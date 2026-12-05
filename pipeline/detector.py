@@ -8,6 +8,8 @@
 #   python detector.py --source input.mp4 --no-video  # skip writing output
 
 import argparse
+import json
+from pathlib import Path
 import cv2
 import time
 from contextlib import ExitStack
@@ -18,6 +20,7 @@ import config
 from event_store import RunStore
 from media_clock import MediaClock
 from counter import PersonCounter
+from geometry import CameraGeometry
 
 
 # ── Colour palette for track IDs ────────────────────────────────────────────
@@ -46,21 +49,16 @@ def track_colour(tid: int):
 
 def draw_overlay(frame, tracks_annotated, counter, fps_actual):
     h, w = frame.shape[:2]
-    line_y = counter.line_y
+    geometry = counter.geometry
+    def pixel(point):
+        return int(point[0] * w), int(point[1] * h)
 
-    # counting line
-    cv2.line(frame, (0, line_y), (w, line_y), (0, 255, 255), 2)
-    cv2.putText(frame, "COUNTING LINE", (10, line_y - 8),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
-
-    # zone overlays (light transparent rectangles — drawn before boxes)
-    overlay = frame.copy()
-    for zone, (nx1, ny1, nx2, ny2) in config.ZONES.items():
-        px1, py1 = int(nx1 * w), int(ny1 * h)
-        px2, py2 = int(nx2 * w), int(ny2 * h)
-        colour = ZONE_COLOURS.get(zone, (200, 200, 200))
-        cv2.rectangle(overlay, (px1, py1), (px2, py2), colour, -1)
-    cv2.addWeighted(overlay, 0.08, frame, 0.92, 0, frame)
+    if geometry.entrance is not None:
+        cv2.line(frame, pixel(geometry.entrance.start), pixel(geometry.entrance.end), (0, 255, 255), 2)
+    for name, vertices in geometry.zones.items():
+        color = ZONE_COLOURS.get(name, (200, 200, 200))
+        for first, second in zip(vertices, vertices[1:] + vertices[:1]):
+            cv2.line(frame, pixel(first), pixel(second), color, 1)
 
     # bounding boxes + labels
     for (tid, x1, y1, x2, y2, zone) in tracks_annotated:
@@ -75,9 +73,9 @@ def draw_overlay(frame, tracks_annotated, counter, fps_actual):
 
     # HUD — stats panel
     stats = [
-        f"Entries : {counter.total_entries}",
-        f"Exits   : {counter.total_exits}",
-        f"Inside  : {counter.currently_inside}",
+        f"Entries : {counter.total_entries if geometry.entrance else 'N/A'}",
+        f"Exits   : {counter.total_exits if geometry.entrance else 'N/A'}",
+        f"Visible : {counter.visible if counter.visible is not None else 'N/A'}",
         f"FPS     : {fps_actual:.1f}",
     ]
     panel_x, panel_y = 10, 10
@@ -92,13 +90,16 @@ def draw_overlay(frame, tracks_annotated, counter, fps_actual):
 
 
 def run(source, write_video: bool = True, max_frames: int | None = None, *,
-        camera_id: str | None = None, frame_step: int = 1):
+        camera_id: str | None = None, frame_step: int = 1, camera_config=None):
     store = RunStore(source, camera_id)
     processed = 0
     stage = "configuration"
     try:
         if frame_step < 1 or (max_frames is not None and max_frames < 1):
             raise ValueError("Frame step and maximum frames must be positive")
+        settings = json.loads(Path(camera_config).read_text(encoding="utf-8-sig")) if camera_config else {}
+        geometry = CameraGeometry.from_mapping(settings)
+        store.set_analytics_config(geometry)
         with ExitStack() as resources:
             stage = "opening video"
             cap = cv2.VideoCapture(source)
@@ -125,7 +126,7 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                 if counter is None:
                     height, width = frame.shape[:2]
                     store.set_source_properties(clock.fps, width, height)
-                    counter = PersonCounter(frame_h=height, frame_w=width, store=store)
+                    counter = PersonCounter(frame_h=height, frame_w=width, store=store, geometry=geometry)
                     if write_video:
                         stage = "opening annotated output"
                         if clock.fps is None:
@@ -146,13 +147,14 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                     frame, persist=True, tracker="bytetrack.yaml", classes=[0],
                     conf=config.CONFIDENCE, iou=config.IOU, device=config.DEVICE, verbose=False,
                 )
-                raw_tracks = []
-                if results[0].boxes.id is not None:
-                    for box, tid in zip(results[0].boxes.xyxy, results[0].boxes.id):
-                        raw_tracks.append((int(tid), *box.tolist()))
+                boxes = results[0].boxes
+                observed_boxes = [box.tolist() for box in boxes.xyxy]
+                raw_tracks = [] if boxes.id is None else [
+                    (int(tid), *box) for tid, box in zip(boxes.id, observed_boxes)
+                ]
 
                 stage = "storing analytics"
-                annotated = counter.update(raw_tracks, frame_no, video_timestamp)
+                annotated = counter.update(raw_tracks, frame_no, video_timestamp, observed_boxes=observed_boxes)
                 now = time.perf_counter()
                 if writer is not None:
                     stage = "writing annotated output"
@@ -161,6 +163,8 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                 previous_processing_time = now
                 processed += 1
 
+            stage = "finalizing analytics"
+            counter.finish()
             stage = "closing video resources"
     except BaseException as exc:
         # Library exceptions may include absolute paths, URLs, or credentials.
@@ -169,7 +173,8 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
         if isinstance(exc, KeyboardInterrupt):
             raise
         raise RuntimeError(f"Run {store.run_id} failed ({failure})") from None
-    store.finish(total_entries=counter.total_entries, total_exits=counter.total_exits,
+    store.finish(total_entries=counter.total_entries if geometry.entrance else None,
+                 total_exits=counter.total_exits if geometry.entrance else None,
                  frames_processed=processed)
     return store.run_id
 
@@ -177,6 +182,8 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Store Intelligence detection pipeline")
     parser.add_argument("--source", default=config.VIDEO_SOURCE, help="Video file or camera index")
+    parser.add_argument("--camera-config", default=config.CAMERA_CONFIG,
+                        help="JSON file with manually calibrated camera geometry")
     parser.add_argument("--camera-id", default=config.CAMERA_ID, help="Stable camera label")
     parser.add_argument("--no-video", action="store_true", help="Skip writing output video")
     parser.add_argument("--max-frames", type=int, help="Maximum number of frames to process")
@@ -185,4 +192,4 @@ if __name__ == "__main__":
 
     src = int(args.source) if str(args.source).isdigit() else args.source
     run(src, write_video=not args.no_video, max_frames=args.max_frames,
-        camera_id=args.camera_id, frame_step=args.frame_step)
+        camera_id=args.camera_id, frame_step=args.frame_step, camera_config=args.camera_config)

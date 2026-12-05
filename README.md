@@ -2,20 +2,20 @@
 
 AI-powered retail analytics platform built for the **Purplle Tech Challenge 2026**.
 
-The system processes retail CCTV footage and generates footfall, dwell-time, zone-traffic, conversion-funnel, and anomaly analytics. The current implementation processes a video source frame by frame; the analytics dashboard refreshes from the API.
+The system processes retail CCTV footage and reports observed crossings, zone dwell, checkout engagement, and anomalies. The React dashboard refreshes from the API.
 
 ## Features
 
 ### Computer vision pipeline
 - YOLOv8 person detection
 - ByteTrack multi-object tracking
-- Configurable entry/exit counting line
+- Configurable finite entrance boundary
 - Zone mapping and dwell-time tracking
 - Crowd, queue, and loitering anomaly events
 
 ### Analytics API
 - Footfall and occupancy metrics
-- Four-stage conversion funnel
+- Ordered visit progression and checkout engagement
 - Zone traffic and dwell-time summaries
 - Anomaly summaries and filtered event retrieval
 - FastAPI OpenAPI/Swagger documentation
@@ -23,7 +23,7 @@ The system processes retail CCTV footage and generates footfall, dwell-time, zon
 ### React dashboard
 - React + Vite single-page application
 - Live KPI monitoring with API connection state
-- Conversion-funnel and zone-activity visualizations
+- Visit progression and zone-activity visualizations
 - Anomaly summaries and recent event feed
 - Responsive layout with keyboard focus and reduced-motion support
 
@@ -63,7 +63,7 @@ store-intelligence/
 │   ├── counter.py
 │   ├── detector.py
 │   ├── event_store.py
-│   └── zone_mapper.py
+│   └── geometry.py
 ├── .github/workflows/
 ├── CHOICES.md
 ├── DESIGN.md
@@ -76,7 +76,7 @@ store-intelligence/
 |---|---|
 | `/health` | Service health check |
 | `/metrics` | Store KPIs and analytics |
-| `/funnel` | Entry, browsing, billing, and conversion stages |
+| `/funnel` | Eligible visits, browsing, and checkout engagement |
 | `/zones/heatmap` | Zone traffic and dwell-time analysis |
 | `/anomalies` | Crowd, queue, and loitering events |
 | `/runs` | Processing runs and their status |
@@ -174,7 +174,7 @@ A run belongs to one camera, and tracker IDs can repeat across runs and cameras.
 
 - `GET /runs?limit=50&offset=0` lists runs newest-started first, including source properties, UTC start and finish, and `running`, `completed`, or `failed` status.
 - `/metrics`, `/funnel`, `/zones/heatmap`, and `/anomalies` default to the most recently finished successful run. Add `?run_id=<id>` to select another completed run.
-- Successful analytics responses retain their existing fields and add `run_id`, `camera_id`, and `run_status`. With no completed run, the API returns the existing empty response shape, null IDs, and `run_status: "no_completed_run"`. Zero values in that response describe the empty state.
+- Analytics responses include `run_id`, `camera_id`, `run_status`, and capability information. With no completed run, IDs and measurements are null and `run_status` is `"no_completed_run"`.
 - An explicit unknown run returns HTTP 404 with `detail.run_status: "not_found"`. An explicit running or failed run returns HTTP 409 with its status and any recorded failure. A forced process termination can leave a run marked running. The default selection excludes it.
 - Anomaly rows include run and media time fields. Anomaly summaries count across types within the selected run, while the returned event list respects the optional type filter and limit.
 - The React dashboard retries a mixed-run refresh with one explicit run ID so its panels stay on the same run.
@@ -184,7 +184,7 @@ On first use of a pre-run database, initialization moves the original `events` a
 ## Tests
 
 The API creates the shared SQLite schema on startup, so a fresh deployment can return valid empty analytics instead of failing when the pipeline has not run yet. In local development, both services resolve the same default `pipeline/events.db` file. In Docker, set `EVENTS_DB=/data/events.db` for both services and mount the same volume.\n
-The counter tests use fake bounding-box tracks and mock event/database side effects. The funnel tests run the actual SQL against a temporary in-memory SQLite database. Neither test suite needs CCTV footage or pretrained model weights.
+The counter tests use fake bounding-box tracks and mock event/database side effects. The funnel tests run the actual SQL against temporary SQLite databases. Neither test suite needs CCTV footage or pretrained model weights.
 
 ```bash
 python -m pip install -r api/requirements.txt
@@ -194,9 +194,38 @@ python -m pytest -q pipeline/tests api/tests
 
 GitHub Actions runs these checks on pushes and pull requests.
 
-## Funnel semantics and validation status
+## Camera configuration and measurement definitions
 
-The current funnel counts **distinct tracker IDs within the selected run** at each stage and caps later stages so they cannot exceed the preceding stage. Repeated visits under the same tracker ID still merge, and the existing formulas do not require an ordered, same-visit sequence.
+Supply `--camera-config path/to/camera.json` or set `CAMERA_CONFIG` to the matching camera geometry. Without manual calibration, tracking still runs and geometry-dependent analytics are unavailable. The old full-frame line and global zone rectangles are retired. The coordinates below illustrate the format and must be calibrated for the actual camera.
+
+```json
+{
+  "entrance": {"start": [0.35, 0.50], "end": [0.65, 0.50], "inward": "positive", "tolerance": 0.015},
+  "store_region": [[0.1, 0.5], [0.9, 0.5], [0.9, 1], [0.1, 1]],
+  "zones": {
+    "browse": [[0.1, 0.6], [0.45, 0.6], [0.45, 0.9], [0.1, 0.9]],
+    "checkout": [[0.55, 0.6], [0.9, 0.6], [0.9, 0.9], [0.55, 0.9]]
+  },
+  "browse_zones": ["browse"],
+  "checkout_zone": "checkout",
+  "stable_frames": 2,
+  "max_gap_seconds": 0.75,
+  "entrance_coverage": false,
+  "initial_occupancy": null,
+  "visit_coverage": false
+}
+```
+
+Coordinates are normalized image points with the origin at the upper left. The positive side is defined by the cross product of the start-to-end gate vector and the start-to-footpoint vector. Reversing the gate order reverses that side. Use simple, non-overlapping zone polygons. When polygons overlap, the first configured zone takes precedence.
+
+- **Crossings and visits.** A crossing requires stable observations on both sides and a sampled path through the finite segment. A person first observed inside can have a confirmed exit without a matching visit. Re-entry creates a new visit ID. Loss resets crossing evidence. A visit that resumes across a short gap is excluded from the continuously observed checkout cohort.
+- **Occupancy.** Visible occupancy is the number of observed tracks in the store region on the final processed frame, with a separate sampled peak. Estimated store occupancy requires a known initial count and asserted coverage of all entrances and exits. Unexplained observations, coverage gaps, or an invalid balance can invalidate the estimate.
+- **Zone dwell.** Zone transitions use footpoints and consecutive observations. Intervals end at the last justified inside sample. Complete intervals contribute to dwell averages and `dwell_samples`. Censored or incomplete intervals are counted separately.
+- **Checkout engagement.** Assert `visit_coverage` only when one camera observes the entrance, browsing zones, and checkout. The denominator is visits with confirmed inward and outward crossings and continuous observation. The numerator requires browsing after entry and checkout after browsing and before exit, within the same visit. An empty or unsupported denominator yields an unavailable rate. No purchase or sales figures are inferred.
+
+The API distinguishes supported measurements, unsupported metrics, insufficient observations, and incomplete runs. Phase 1 runs lack the capability metadata needed for these measurements. The React dashboard shows the selected camera and run, renders unavailable measurements as N/A, and preserves measured zeroes.
+
+## Benchmark
 
 A repeatable benchmark script is available:
 
@@ -209,7 +238,7 @@ python pipeline/benchmark.py --source "video/input.mp4" --max-frames 300 \\
   --api-base http://127.0.0.1:8000 --api-requests 20
 ```
 
-The inference FPS measures YOLO + ByteTrack model time only; it excludes video decoding, event persistence, overlays, and video encoding. Run it on the target machine and record the hardware and input video alongside the result. POS transaction-alignment figures still require the corresponding POS export. No benchmark or conversion-accuracy number is assumed in this repository.
+The inference FPS measures YOLO + ByteTrack model time and excludes video decoding, event persistence, overlays, and video encoding. Run it on the target machine and record the hardware and input video alongside the result. Counting accuracy requires manually verified ground truth.
 
 ## Screenshots
 
@@ -226,8 +255,8 @@ The inference FPS measures YOLO + ByteTrack model time only; it excludes video d
 
 - The current configuration targets a single fixed camera view.
 - Staff are not classified separately.
-- Conversion is a behavioral proxy based on reaching the cash-counter zone and exiting; it is not a verified POS transaction.
-- Counting-line position and zone boundaries must be tuned for a different camera angle.
+- Checkout engagement measures observable visit behavior.
+- Different camera angles require independent calibration and coverage assumptions.
 
 See [DESIGN.md](DESIGN.md) and [CHOICES.md](CHOICES.md) for architectural decisions and trade-offs.
 

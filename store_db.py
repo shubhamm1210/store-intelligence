@@ -120,3 +120,15 @@ def init_schema(path):
                 conn.execute(f"ALTER TABLE {table} RENAME TO legacy_{table}")
         for statement in SCHEMA:
             conn.execute(statement)
+        run_columns = {row["name"] for row in conn.execute("PRAGMA table_info(processing_runs)")}
+        if "analytics_config" not in run_columns:
+            conn.execute("ALTER TABLE processing_runs ADD COLUMN analytics_config TEXT")
+        dwell_columns = {row["name"] for row in conn.execute("PRAGMA table_info(zone_dwell)")}
+        if "outcome" not in dwell_columns:
+            conn.execute("""ALTER TABLE zone_dwell ADD COLUMN outcome TEXT
+                            CHECK (outcome IN ('complete', 'incomplete', 'left_censored',
+                                               'right_censored', 'both_censored'))""")
+            conn.execute("ALTER TABLE zone_dwell ADD COLUMN end_reason TEXT")
+        if "start_observed" not in dwell_columns:
+            conn.execute("ALTER TABLE zone_dwell ADD COLUMN start_observed INTEGER CHECK (start_observed IN (0, 1))")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_events_run_visit ON events (run_id, visit_id, video_timestamp)")

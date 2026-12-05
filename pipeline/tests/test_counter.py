@@ -1,89 +1,158 @@
 import sys
-from unittest.mock import Mock
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
-PIPELINE_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PIPELINE_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import counter  # noqa: E402
-
-
-@pytest.fixture
-def counter_instance(monkeypatch):
-    monkeypatch.setattr(counter, "get_zone", lambda *args, **kwargs: "skin_care")
-    return counter.PersonCounter(frame_h=100, frame_w=100, store=Mock())
+from counter import PersonCounter
+from geometry import CameraGeometry
 
 
-def track(track_id, foot_y):
-    return (track_id, 10, foot_y - 10, 20, foot_y)
+def box(tid, x, y):
+    return tid, x - 5, y - 20, x + 5, y
 
 
-def test_downward_footpoint_crossing_counts_one_entry(counter_instance):
-    pc = counter_instance
-    pc.update([track(7, 40)], frame_no=1, video_timestamp=1)
-    pc.update([track(7, 60)], frame_no=2, video_timestamp=2)
-    assert pc.total_entries == 1
+def setup(**options):
+    config = {
+        "entrance": {"start": [0.3, 0.5], "end": [0.7, 0.5], "inward": "positive", "tolerance": 0.02},
+        "store_region": [[0, 0.5], [1, 0.5], [1, 1], [0, 1]],
+        "zones": {"browse": [[0.1, 0.6], [0.45, 0.6], [0.45, 0.9], [0.1, 0.9]]},
+        **options,
+    }
+    return PersonCounter(100, 100, Mock(), CameraGeometry.from_mapping(config))
+
+
+def feed(counter, points, times=None):
+    for i, y in enumerate(points):
+        tracks = [] if y is None else [box(7, *(y if isinstance(y, tuple) else (40, y)))]
+        counter.update(tracks, i, i / 10 if times is None else times[i])
+
+
+def events(counter, kind):
+    return [call.kwargs for call in counter.store.emit.call_args_list if call.args[0] == kind]
+
+
+def test_confirmed_inward_outward_and_repeat_visit():
+    pc = setup()
+    feed(pc, [40, 40, 60, 60, 40, 40, 60, 60, 40, 40])
+    entries = events(pc, "person_entered")
+    exits = events(pc, "person_exited")
+    assert [e["frame_no"] for e in entries] == [3, 7]
+    assert [e["frame_no"] for e in exits] == [5, 9]
+    assert [e["visit_id"] for e in entries] == [e["visit_id"] for e in exits]
+    assert len({e["visit_id"] for e in entries}) == 2
+
+
+@pytest.mark.parametrize("points", [
+    [40, 40, 49, 51, 49, 51, 60, 40],
+    [(80, 40), (80, 40), (80, 60), (80, 60)],
+    [40, 40, None, 60, 60],
+])
+def test_no_unsupported_crossings(points):
+    pc = setup()
+    feed(pc, points)
+    assert pc.total_entries == pc.total_exits == 0
+
+
+def test_appearance_inside_and_confirmed_exit_without_fabricated_visit():
+    pc = setup()
+    feed(pc, [60, 60, 40, 40])
+    assert pc.total_entries == 0 and pc.total_exits == 1
+    assert events(pc, "person_exited")[0]["visit_id"] is None
+
+
+def test_short_occlusion_does_not_fabricate_exit_and_can_resume_same_side():
+    pc = setup()
+    feed(pc, [40, 40, 60, 60, None, 60, 60, 40, 40])
+    entry, = events(pc, "person_entered")
+    lost, = events(pc, "track_observation_lost")
+    resumed, = events(pc, "track_observation_resumed")
+    exit, = events(pc, "person_exited")
+    assert lost["last_seen_frame"] == 3 and exit["frame_no"] == 8
+    assert {e["visit_id"] for e in (entry, lost, resumed, exit)} == {entry["visit_id"]}
+
+
+def test_permanent_loss_and_crossing_after_long_gap_are_uncertain():
+    pc = setup()
+    feed(pc, [40, 40, 60, 60, 40, 40], [0, .1, .2, .3, 2, 2.1])
+    assert pc.total_entries == 1 and pc.total_exits == 0
+    lost, = events(pc, "track_observation_lost")
+    uncertain, = events(pc, "visit_uncertain")
+    assert lost["frame_no"] == 4 and uncertain["frame_no"] == 3
+
+
+def test_clip_end_marks_open_visit_incomplete_without_exit():
+    pc = setup()
+    feed(pc, [40, 40, 60, 60])
+    pc.finish()
+    assert events(pc, "visit_incomplete")[0]["frame_no"] == 3
     assert pc.total_exits == 0
-    assert pc.currently_inside == 1
 
 
-def test_upward_footpoint_crossing_counts_one_exit(counter_instance):
-    pc = counter_instance
-    pc.update([track(7, 40)], frame_no=1, video_timestamp=1)
-    pc.update([track(7, 60)], frame_no=2, video_timestamp=2)
-    pc.update([track(7, 40)], frame_no=3, video_timestamp=3)
-    assert pc.total_entries == 1
-    assert pc.total_exits == 1
-    assert pc.currently_inside == 0
+def test_repeated_zone_dwell_uses_footpoints_and_stable_intervals():
+    pc = setup()
+    feed(pc, [55, 55, 70, 71, 56, 73, 55, 55, 75, 75, 55, 55])
+    rows = [c for c in pc.store.update_dwell.call_args_list if c.kwargs.get("outcome")]
+    assert [c.kwargs["outcome"] for c in rows] == ["complete", "complete"]
+    assert [c.args[2:4] for c in rows] == [(0.2, 0.5), (0.8, 0.9)]
+    assert len(events(pc, "zone_entered")) == 2
 
 
-def test_same_track_can_reenter_after_exit(counter_instance):
-    pc = counter_instance
-    pc.update([track(7, 40)], frame_no=1, video_timestamp=1)
-    pc.update([track(7, 60)], frame_no=2, video_timestamp=2)
-    pc.update([track(7, 40)], frame_no=3, video_timestamp=3)
-    pc.update([track(7, 60)], frame_no=4, video_timestamp=4)
-    entries = [event for event in pc.store.emit.call_args_list if event[0][0] == "person_entered"]
-    assert len(entries) == 2
-    assert entries[0][1].get("re_entry") is None
-    assert entries[1][1]["re_entry"] is True
-    assert pc.total_entries == 2
-    assert pc.total_exits == 1
-    assert pc.currently_inside == 1
+def test_zone_at_clip_start_and_end_is_censored():
+    pc = setup()
+    feed(pc, [70, 70, 55, 55, 70, 70])
+    pc.finish()
+    rows = [c for c in pc.store.update_dwell.call_args_list if c.kwargs.get("outcome")]
+    assert [c.kwargs["outcome"] for c in rows] == ["left_censored", "right_censored"]
+    assert [c.args[2:4] for c in rows] == [(0, 0.1), (0.4, 0.5)]
 
 
-def test_stationary_track_does_not_create_entries(counter_instance):
-    pc = counter_instance
-    for frame in range(5):
-        pc.update([track(7, 40)], frame_no=frame, video_timestamp=frame)
+def test_zone_gap_never_adds_unobserved_dwell():
+    pc = setup()
+    feed(pc, [55, 55, 70, 70, None], [0, .1, .2, .3, 2])
+    row = pc.store.update_dwell.call_args_list[-1]
+    assert row.args[2:4] == (0.2, 0.3)
+    assert row.kwargs["outcome"] == "incomplete"
+
+
+def test_visible_occupancy_is_independent_of_invalid_negative_store_estimate():
+    pc = setup(entrance_coverage=True, initial_occupancy=0)
+    feed(pc, [60, 60, 40, 40])
+    pc.finish()
+    summary, = events(pc, "occupancy_summary")
+    assert pc.store_count == -1
+    assert (summary["visible"], summary["peak_visible"], summary["estimated"]) == (0, 1, None)
+
+
+def test_store_occupancy_can_be_estimated_with_declared_coverage_and_initial_count():
+    pc = setup(entrance_coverage=True, initial_occupancy=0)
+    feed(pc, [40, 40, 60, 60])
+    pc.finish()
+    summary, = events(pc, "occupancy_summary")
+    assert (summary["visible"], summary["estimated"], summary["peak_estimated"]) == (1, 1, 1)
+
+
+def test_visible_occupancy_includes_observed_boxes_without_tracker_ids():
+    pc = setup()
+    pc.update([], 0, 0, observed_boxes=[box(7, 40, 70)[1:]])
+    pc.finish()
+    assert events(pc, "occupancy_summary")[0]["visible"] == 1
+    assert not events(pc, "person_entered")
+
+
+def test_short_gap_with_unobserved_inward_movement_invalidates_estimate():
+    pc = setup(entrance_coverage=True, initial_occupancy=2)
+    feed(pc, [40, 40, None, 60, 60])
+    pc.finish()
     assert pc.total_entries == 0
-    assert pc.total_exits == 0
+    assert events(pc, "occupancy_summary")[0]["estimated"] is None
 
 
-def test_missing_active_track_is_counted_as_exit(counter_instance):
-    pc = counter_instance
-    pc.update([track(7, 40)], frame_no=1, video_timestamp=1)
-    pc.update([track(7, 60)], frame_no=2, video_timestamp=2)
-    pc.update([], frame_no=3, video_timestamp=3)
-    assert pc.total_exits == 1
-    assert pc.currently_inside == 0
-    assert 7 in pc.exited
-
-
-def test_returns_zone_annotation(counter_instance):
-    result = counter_instance.update([track(3, 20)], frame_no=1, video_timestamp=1)
-    assert result == [(3, 10, 10, 20, 20, "skin_care")]
-
-
-def test_anomaly_cooldowns_use_media_time(counter_instance, monkeypatch):
-    monkeypatch.setattr(counter, "get_zone", lambda *_: "cash_counter")
-    tracks = [track(track_id, 40) for track_id in range(8)]
-    for frame, timestamp in enumerate((0, 5, 11, 16)):
-        counter_instance.update(tracks, frame_no=frame, video_timestamp=timestamp)
-    alerts = [(call.args[0], call.kwargs["video_timestamp"])
-              for call in counter_instance.store.emit.call_args_list
-              if call.args[0].startswith("anomaly_")]
-    assert alerts == [("anomaly_crowd", 0), ("anomaly_queue", 0),
-                      ("anomaly_crowd", 11), ("anomaly_queue", 16)]
+def test_anomaly_cooldown_uses_video_time():
+    pc = setup(max_gap_seconds=20)
+    tracks = [box(tid, 40, 70) for tid in range(8)]
+    for frame, time in enumerate([0, 5, 11]):
+        pc.update(tracks, frame, time)
+    assert [e["video_timestamp"] for e in events(pc, "anomaly_crowd")] == [0, 11]

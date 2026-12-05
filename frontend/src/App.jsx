@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Clock3,
+  Activity, AlertTriangle, Clock3,
   RefreshCw, ShoppingBag, Users, Wifi, WifiOff, Zap
 } from "lucide-react";
 import {
@@ -13,7 +13,7 @@ const ZONE_COLORS = ["#8b9cff", "#48c6a8", "#f4b860", "#d58cff", "#ff7c8a", "#59
 const ANOMALY_META = {
   anomaly_crowd: { label: "Crowd detected", tone: "danger" },
   anomaly_loiter: { label: "Loitering", tone: "warning" },
-  anomaly_queue: { label: "Queue buildup", tone: "purple" }
+  anomaly_queue: { label: "Checkout crowding", tone: "purple" }
 };
 
 async function getJson(path, runId) {
@@ -39,6 +39,10 @@ async function loadAnalytics() {
   }
   const [metrics, funnel, heatmap, anomalies] = results;
   return { metrics, funnel, heatmap, anomalies };
+}
+
+function display(value, suffix = "") {
+  return value == null ? "N/A" : `${value}${suffix}`;
 }
 
 function MetricCard({ icon: Icon, label, value, note, accent }) {
@@ -100,11 +104,11 @@ function App() {
   const anomalySummary = data.anomalies?.summary || [];
   const zoneChart = useMemo(() => zones.map((zone) => ({
     name: (zone.zone || "").replaceAll("_", " "),
-    visitors: zone.unique_visitors || 0,
-    dwell: zone.avg_dwell_seconds || 0
+    entries: zone.zone_entries
   })), [zones]);
 
   const metrics = data.metrics || {};
+  const metricStatus = metrics.availability || {};
   const updatedText = lastUpdated
     ? lastUpdated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
     : "Waiting for data";
@@ -149,7 +153,7 @@ function App() {
             <div>
               <p className="eyebrow">RETAIL PERFORMANCE</p>
               <h1>Store overview<span>.</span></h1>
-              <p className="page-subtitle">Monitor customer movement, engagement and in-store activity.</p>
+              <p className="page-subtitle">{metrics.run_id ? `Camera ${metrics.camera_id} · Run ${metrics.run_id}` : "No completed processing run selected."}</p>
             </div>
             <div className="updated"><Clock3 size={14} /> Updated {updatedText}</div>
           </section>
@@ -159,29 +163,29 @@ function App() {
           )}
 
           <section className="metrics-grid">
-            <MetricCard icon={Users} label="Total footfall" value={metrics.total_entries ?? "—"} note="Tracked store entries" accent="blue" />
-            <MetricCard icon={Zap} label="Conversion rate" value={metrics.conversion_rate_pct != null ? `${metrics.conversion_rate_pct}%` : "—"} note={`${metrics.converted_count ?? 0} reached checkout`} accent="green" />
-            <MetricCard icon={Clock3} label="Average dwell" value={metrics.avg_dwell_seconds != null ? `${metrics.avg_dwell_seconds}s` : "—"} note="Time spent in tracked zones" accent="amber" />
-            <MetricCard icon={Activity} label="Currently inside" value={metrics.currently_inside ?? "—"} note={`Peak occupancy: ${metrics.peak_occupancy ?? "—"}`} accent="violet" />
+            <MetricCard icon={Users} label="Confirmed entries" value={display(metrics.total_entries)} note={metricStatus.entrance_crossings?.reason || `Confirmed exits: ${display(metrics.total_exits)}`} accent="blue" />
+            <MetricCard icon={Zap} label="Checkout engagement" value={display(metrics.checkout_engagement_rate_pct, "%")} note={metricStatus.checkout_engagement?.reason || `${display(metrics.checkout_engaged_visits)} of ${display(metrics.eligible_visits)} eligible visits`} accent="green" />
+            <MetricCard icon={Clock3} label="Average zone dwell" value={display(metrics.avg_dwell_seconds, "s")} note={metricStatus.zone_dwell?.reason || `${display(metrics.dwell_samples)} complete intervals`} accent="amber" />
+            <MetricCard icon={Activity} label="Visible people" value={display(metrics.visible_occupancy)} note={metricStatus.visible_occupancy?.reason || `Peak visible: ${display(metrics.peak_visible_occupancy)}`} accent="violet" />
           </section>
+          <p className="page-subtitle">Estimated store occupancy: {display(metrics.estimated_store_occupancy)}{metricStatus.store_occupancy?.reason ? ` · ${metricStatus.store_occupancy.reason}` : ` · Peak: ${display(metrics.peak_estimated_store_occupancy)}`}</p>
 
           <section className="content-grid">
-            <Panel id="customer-flow" title="Customer conversion funnel" eyebrow="VISITOR JOURNEY" className="funnel-panel">
-              {stages.length ? <div className="funnel-list">
+            <Panel id="customer-flow" title="Observed visit progression" eyebrow="VISITOR JOURNEY" className="funnel-panel">
+              {stages.some((stage) => stage.count != null) ? <div className="funnel-list">
                 {stages.map((stage, index) => {
                   const max = Math.max(stages[0]?.count || 0, 1);
-                  const width = Math.max((stage.count / max) * 100, stage.count ? 4 : 0);
+                  const width = Math.max(((stage.count ?? 0) / max) * 100, stage.count ? 4 : 0);
                   return <div className="funnel-stage" key={stage.stage}>
-                    <div className="funnel-stage-top"><span>{String(index + 1).padStart(2, "0")} <b>{stage.stage.replaceAll("_", " ")}</b></span><strong>{stage.count}</strong></div>
+                    <div className="funnel-stage-top"><span>{String(index + 1).padStart(2, "0")} <b>{stage.stage.replaceAll("_", " ")}</b></span><strong>{display(stage.count)}</strong></div>
                     <div className="bar-track"><div className={`bar-fill bar-${index}`} style={{ width: `${width}%` }} /></div>
-                    <div className="stage-meta">{index === 0 ? "Store entries" : <><span><ArrowDownRight size={12} /> {stage.drop_off_pct}% drop-off</span><span>{max ? ((stage.count / max) * 100).toFixed(1) : "0.0"}% of entries</span></>}</div>
                   </div>;
                 })}
-                <div className="funnel-total"><span>Overall conversion</span><strong>{data.funnel?.overall_conversion_pct ?? 0}%</strong></div>
-              </div> : <EmptyState text="No funnel data available yet." />}
+                <div className="funnel-total"><span>{data.funnel?.availability?.checkout_engagement?.reason || "Checkout engagement"}</span><strong>{display(data.funnel?.checkout_engagement_rate_pct, "%")}</strong></div>
+              </div> : <EmptyState text={data.funnel?.availability?.ordered_visit_progression?.reason || "Visit progression is unavailable."} />}
             </Panel>
 
-            <Panel id="store-zones" title="Zone activity" eyebrow="IN-STORE ENGAGEMENT" action={<span className="panel-tag">VISITORS</span>} className="zones-panel">
+            <Panel id="store-zones" title="Zone activity" eyebrow="IN-STORE ENGAGEMENT" className="zones-panel">
               {zoneChart.length ? <div className="chart-wrap">
                 <ResponsiveContainer width="100%" height={250}>
                   <BarChart data={zoneChart} margin={{ top: 8, right: 4, left: -22, bottom: 35 }}>
@@ -189,25 +193,26 @@ function App() {
                     <XAxis dataKey="name" tick={{ fill: "#8290a6", fontSize: 10 }} angle={-22} textAnchor="end" interval={0} axisLine={false} tickLine={false} />
                     <YAxis allowDecimals={false} tick={{ fill: "#8290a6", fontSize: 11 }} axisLine={false} tickLine={false} />
                     <Tooltip contentStyle={{ background: "#111a29", border: "1px solid #29364a", borderRadius: 10, color: "#eef3ff" }} cursor={{ fill: "#ffffff08" }} />
-                    <Bar dataKey="visitors" name="Unique visitors" radius={[5, 5, 0, 0]}>
+                    <Bar dataKey="entries" name="Observed zone entries" radius={[5, 5, 0, 0]}>
                       {zoneChart.map((entry, index) => <Cell key={entry.name} fill={ZONE_COLORS[index % ZONE_COLORS.length]} />)}
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
-              </div> : <EmptyState text="Zone activity will appear after the pipeline processes footage." />}
+              </div> : <EmptyState text={data.heatmap?.availability?.zone_dwell?.reason || "Zone activity is unavailable."} />}
               <div className="zone-legend">
-                {zones.slice(0, 4).map((zone, i) => <div key={zone.zone}><i style={{ background: ZONE_COLORS[i % ZONE_COLORS.length] }} /><span>{zone.zone?.replaceAll("_", " ")}</span><b>{zone.avg_dwell_seconds || 0}s avg</b></div>)}
+                {zones.slice(0, 4).map((zone, i) => <div key={zone.zone}><i style={{ background: ZONE_COLORS[i % ZONE_COLORS.length] }} /><span>{zone.zone?.replaceAll("_", " ")}</span><b>{display(zone.avg_dwell_seconds, "s")} avg</b></div>)}
               </div>
             </Panel>
           </section>
 
           <section className="content-grid lower-grid">
-            <Panel id="anomaly-alerts" title="Anomaly monitoring" eyebrow="SYSTEM DETECTIONS" action={<span className="panel-tag">{anomalyEvents.length} RECENT</span>}>
+            <Panel id="anomaly-alerts" title="Anomaly monitoring" eyebrow="SYSTEM DETECTIONS">
               <div className="anomaly-summary">
                 {["anomaly_crowd", "anomaly_loiter", "anomaly_queue"].map((type) => {
                   const found = anomalySummary.find((item) => item.event_type === type);
                   const meta = ANOMALY_META[type];
-                  return <div className={`anomaly-count ${meta.tone}`} key={type}><span>{meta.label}</span><strong>{found?.count || 0}</strong></div>;
+                  const measurement = data.anomalies?.availability?.[type];
+                  return <div className={`anomaly-count ${meta.tone}`} key={type} title={measurement?.reason}><span>{meta.label}</span><strong>{display(measurement?.status === "available" ? (found?.count ?? 0) : null)}</strong></div>;
                 })}
               </div>
               {anomalyEvents.length ? <div className="event-list">
@@ -219,13 +224,13 @@ function App() {
                     <time>{event.timestamp ? new Date(event.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}</time>
                   </div>;
                 })}
-              </div> : <EmptyState text="No anomaly events recorded. The system is clear." />}
+              </div> : <EmptyState text="No recorded anomaly events in the selected run." />}
             </Panel>
 
             <Panel id="zone-breakdown" title="Zone breakdown" eyebrow="DWELL-TIME ANALYSIS">
               {zones.length ? <div className="zone-table">
-                <div className="zone-table-head"><span>ZONE</span><span>VISITORS</span><span>AVG DWELL</span></div>
-                {zones.map((zone) => <div className="zone-table-row" key={zone.zone}><strong>{zone.zone?.replaceAll("_", " ")}</strong><span>{zone.unique_visitors}</span><span>{zone.avg_dwell_seconds || 0}s</span></div>)}
+                <div className="zone-table-head"><span>ZONE</span><span>ENTRIES</span><span>AVG DWELL</span></div>
+                {zones.map((zone) => <div className="zone-table-row" key={zone.zone}><strong>{zone.zone?.replaceAll("_", " ")}</strong><span>{display(zone.zone_entries)}</span><span>{display(zone.avg_dwell_seconds, "s")} · {zone.dwell_samples} complete</span></div>)}
               </div> : <EmptyState text="No zone records to display." />}
             </Panel>
           </section>

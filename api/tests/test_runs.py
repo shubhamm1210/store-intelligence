@@ -2,7 +2,7 @@ from fastapi.testclient import TestClient
 
 import pytest
 
-from conftest import add_event
+from conftest import add_event, complete_observation
 
 
 @pytest.fixture
@@ -27,9 +27,9 @@ def test_run_isolation_for_reprocessed_source_and_different_cameras(client, run_
         add_event(run, "person_entered", 5)
         add_event(run, "zone_entered", 5, zone)
         add_event(run, f"anomaly_{anomaly}", 5, zone, frame_no=25, video_timestamp=1)
-        run.update_dwell(5, zone, 0)
-        run.update_dwell(5, zone, 0, dwell)
-        run.finish()
+        run.update_dwell(5, zone, 0, start_observed=True)
+        run.update_dwell(5, zone, 0, dwell, outcome="complete")
+        complete_observation(run, visible=1)
 
     for run, zone, dwell, anomaly in [
         (first, "skin_care", 12, "crowd"),
@@ -39,15 +39,13 @@ def test_run_isolation_for_reprocessed_source_and_different_cameras(client, run_
         params = {"run_id": run.run_id}
         metrics = client.get("/metrics", params=params).json()
         assert metrics["total_entries"] == 1
-        assert metrics["currently_inside"] == 1
+        assert metrics["visible_occupancy"] == 1
         assert metrics["avg_dwell_seconds"] == dwell
         assert metrics["camera_id"] == run.camera_id
         funnel = client.get("/funnel", params=params).json()
-        assert [stage["count"] for stage in funnel["stages"]] == [
-            1, int(zone != "cash_counter"), 0, 0,
-        ]
+        assert [stage["count"] for stage in funnel["stages"]] == [0, 0, 0]
         zones = client.get("/zones/heatmap", params=params).json()
-        assert [(row["zone"], row["avg_dwell_seconds"]) for row in zones["zones"]] == [(zone, dwell)]
+        assert [(row["zone"], row["avg_dwell_seconds"]) for row in zones["zones"] if row["dwell_samples"]] == [(zone, dwell)]
         anomalies = client.get("/anomalies", params=params).json()
         assert anomalies["summary"] == [{"event_type": f"anomaly_{anomaly}", "count": 1}]
         event, = anomalies["events"]

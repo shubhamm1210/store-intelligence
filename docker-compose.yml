@@ -16,8 +16,7 @@ services:
     environment:
       EVENTS_DB: /data/events.db
       OUTPUT_VIDEO: /output/output.mp4
-      COUNTING_LINE_Y_RATIO: ${COUNTING_LINE_Y_RATIO:-0.55}
-      ENTRY_DIRECTION: ${ENTRY_DIRECTION:-top_to_bottom}
+      CAMERA_CONFIG: ${CAMERA_CONFIG:-}
     command: ["python", "detector.py", "--source", "/video/input.mp4"]
     restart: "no"
 

@@ -63,8 +63,8 @@ def test_legacy_migration_preserves_and_isolates_ambiguous_rows(tmp_path, monkey
     run = RunStore("input.mp4", path=path)
     run.finish()
     database.init_db()
-    assert get_metrics()["total_entries"] == 0
-    assert get_metrics()["avg_dwell_seconds"] == 0
+    assert get_metrics()["total_entries"] is None
+    assert get_metrics()["avg_dwell_seconds"] is None
     assert database.query_one("SELECT COUNT(*) AS n FROM legacy_events")["n"] == 1
 
 

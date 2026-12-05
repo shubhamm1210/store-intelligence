@@ -1,5 +1,8 @@
+import json
+
 from fastapi import APIRouter, Query
 
+from routes.retail import availability, snapshot
 from routes.runs import RunAnalytics
 
 router = APIRouter()
@@ -12,10 +15,19 @@ def get_anomalies(
     run_id: str | None = None,
 ):
     scope = RunAnalytics(run_id)
+    observed = snapshot(scope) is not None
+    supported = {
+        "anomaly_crowd": availability(scope, "visible_occupancy", observed),
+        "anomaly_loiter": availability(scope, "zone_dwell", observed),
+        "anomaly_queue": availability(scope, "checkout_zone_observation", observed),
+    }
+    types = json.dumps([kind for kind, state in supported.items() if state["status"] == "available"])
     rows = scope.query(
         """SELECT * FROM events
-           WHERE event_type GLOB 'anomaly_*' AND (:event_type IS NULL OR event_type = :event_type)
+           WHERE event_type IN (SELECT value FROM json_each(:types))
+             AND (:event_type IS NULL OR event_type = :event_type)
            ORDER BY timestamp DESC, id DESC LIMIT :limit""",
+        types=types,
         event_type=f"anomaly_{type}" if type else None,
         limit=limit,
     )
@@ -23,8 +35,11 @@ def get_anomalies(
     summary = scope.query("""
         SELECT event_type, COUNT(*) AS count
         FROM events
-        WHERE event_type GLOB 'anomaly_*'
+        WHERE event_type IN (SELECT value FROM json_each(:types))
         GROUP BY event_type
         ORDER BY count DESC
-    """)
-    return {**scope.selection, "summary": summary, "events": rows, "total": len(rows)}
+    """, types=types)
+    return {
+        **scope.selection, "summary": summary, "events": rows, "total": len(rows),
+        "availability": supported,
+    }

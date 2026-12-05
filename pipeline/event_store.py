@@ -48,6 +48,13 @@ class RunStore:
                 (fps, width, height, self.run_id),
             )
 
+    def set_analytics_config(self, geometry):
+        with connect(self.path) as conn:
+            conn.execute(
+                "UPDATE processing_runs SET analytics_config = ? WHERE run_id = ? AND status = 'running'",
+                (json.dumps(geometry.analytics_config()), self.run_id),
+            )
+
     def finish(self, *, failure=None, **summary):
         status = "failed" if failure is not None else "completed"
         timestamp = utc_now()
@@ -84,20 +91,21 @@ class RunStore:
             payload = self._insert_event(conn, event_type, **fields)
         print(json.dumps(payload))
 
-    def update_dwell(self, track_id, zone, entered_at, exited_at=None):
+    def update_dwell(self, track_id, zone, entered_at, exited_at=None, *,
+                     outcome=None, end_reason=None, start_observed=None):
         with connect(self.path) as conn:
             if exited_at is None:
                 conn.execute(
-                    """INSERT INTO zone_dwell (run_id, camera_id, track_id, zone, entered_at)
-                       VALUES (?, ?, ?, ?, ?)""",
-                    (self.run_id, self.camera_id, track_id, zone, entered_at),
+                    """INSERT INTO zone_dwell (run_id, camera_id, track_id, zone, entered_at, start_observed)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (self.run_id, self.camera_id, track_id, zone, entered_at, start_observed),
                 )
             else:
                 result = conn.execute(
-                    """UPDATE zone_dwell SET exited_at = ?
+                    """UPDATE zone_dwell SET exited_at = ?, outcome = ?, end_reason = ?
                        WHERE run_id = ? AND track_id = ? AND zone = ? AND entered_at = ?
                          AND exited_at IS NULL""",
-                    (exited_at, self.run_id, track_id, zone, entered_at),
+                    (exited_at, outcome, end_reason, self.run_id, track_id, zone, entered_at),
                 )
                 if result.rowcount != 1:
                     raise RuntimeError("No open dwell interval for this run and track")

@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import sys
 from itertools import count
 from pathlib import Path
@@ -49,7 +50,7 @@ class Capture:
 
 class Tracker:
     def track(self, frame, **kwargs):
-        x = 5 if frame.index == 0 else 40
+        x = 5 if frame.index < 8 else 40
         box = SimpleNamespace(tolist=lambda: [x, 30, x + 10, 50])
         return [SimpleNamespace(boxes=SimpleNamespace(id=[5], xyxy=[box]))]
 
@@ -58,16 +59,19 @@ def test_reprocessing_and_frame_skipping_keep_media_timing(detector, monkeypatch
     path = tmp_path / "events.db"
     monkeypatch.setenv("EVENTS_DB", str(path))
     monkeypatch.setattr(detector, "YOLO", lambda model: Tracker())
+    camera = tmp_path / "camera.json"
+    camera.write_text(json.dumps({"zones": {"entrance": [[0, 0], [0.2, 0], [0.2, 1], [0, 1]]}}))
     summaries = []
     processing_times = []
     run_ids = []
     for step in (1, 7):
         ticks = count(0, step)
         monkeypatch.setattr(event_store, "utc_now", lambda: f"2026-01-01T00:00:{next(ticks):02d}Z")
-        # No usable PTS after the first frame, so the 20 fps fallback must use frame 4.
-        cap = Capture(20, [0] * 9)
+        # No usable PTS after frame zero. Original indices set the 20 fps fallback.
+        cap = Capture(20, [0] * 13)
         detector.cv2.VideoCapture = lambda source: cap
-        run_id = detector.run("CAM 2.mp4", write_video=False, frame_step=4, max_frames=2)
+        run_id = detector.run("CAM 2.mp4", write_video=False, frame_step=4, max_frames=4,
+                              camera_config=camera)
         run_ids.append(run_id)
         assert cap.released
         with connect(path) as conn:
@@ -83,7 +87,7 @@ def test_reprocessing_and_frame_skipping_keep_media_timing(detector, monkeypatch
             processing_times.append([r["timestamp"] for r in events])
 
     assert run_ids[0] != run_ids[1]
-    expected = ([("zone_entered", 0, 0), ("zone_exited", 4, 0.2), ("zone_entered", 4, 0.2)], (0, 0.2))
+    expected = ([("zone_observed", 0, 0), ("zone_exited", 12, 0.6)], (0, 0.2))
     assert summaries == [expected, expected]
     assert processing_times[0] != processing_times[1]
 
