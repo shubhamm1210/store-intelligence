@@ -1,184 +1,32 @@
-# DESIGN.md — Store Intelligence System Architecture
+# How a frame becomes a measurement
 
-## Overview
+## Local processing
 
-This system ingests raw CCTV footage from a retail store and produces real-time business
-intelligence: footfall counts, conversion funnel, zone-level dwell times, and anomaly alerts.
+The detector reads a frame and its media timestamp. YOLOv8n returns person boxes. ByteTrack associates a subset with track IDs. The counter uses those matched tracks to evaluate the scene geometry.
 
-The goal is not perfect computer vision — it is a reliable, explainable pipeline that turns
-raw video into actionable metrics a store manager can use.
+Each run belongs to a camera. A track ID has meaning inside its run only. The event store records media timestamps, visit IDs and intervals in SQLite. Its constraints prevent appending observations after a run closes.
 
----
+The API selects the latest completed run unless the caller supplies a run ID. The dashboard pins all four panels to that selection. A missing measurement carries an availability reason. A measured zero remains zero.
 
-## Architecture
+| Component | Entry point |
+| --- | --- |
+| Detection and tracking | [detector](pipeline/detector.py), [tracker](pipeline/person_tracking.py) |
+| Scene review | [validator](pipeline/scene.py), [calibration tool](pipeline/calibrate_scene.py) |
+| Visit logic | [counter](pipeline/counter.py) |
+| Persistence | [schema](store_db.py), [writer](pipeline/event_store.py) |
+| HTTP queries | [FastAPI](api/main.py), [routes](api/routes) |
+| Browser | [React](frontend/src/App.jsx) |
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        CCTV Video (mp4)                         │
-└──────────────────────────────┬──────────────────────────────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │   YOLOv8n (detect)  │  person class only
-                    │   ByteTrack (track) │  persistent IDs
-                    └──────────┬──────────┘
-                               │  (track_id, bbox, frame_no)
-              ┌────────────────▼───────────────────┐
-              │           Counter + ZoneMapper      │
-              │  • crossing line → entry/exit event │
-              │  • bbox centroid → zone name        │
-              │  • dwell timer per zone per person  │
-              │  • anomaly thresholds               │
-              └────────────────┬───────────────────┘
-                               │  structured JSON events
-                    ┌──────────▼──────────┐
-                    │      SQLite DB      │  events + zone_dwell tables
-                    └──────────┬──────────┘
-                               │
-                    ┌──────────▼──────────┐
-                    │   FastAPI (port 8000)│
-                    │  /metrics            │
-                    │  /funnel             │
-                    │  /anomalies          │
-                    │  /zones/heatmap      │
-                    └──────────┬──────────┘
-                               │  HTTP
-                    ┌──────────▼──────────┐
-                    │ Streamlit Dashboard  │  auto-refresh every 5s
-                    │     (port 8501)      │
-                    └─────────────────────┘
-```
+## Public deployment
 
----
+Vercel serves the React build and static videos. The camera library and tracking lab share five muted web copies, which are included only when requested at packaging time. CAM 2 and CAM 3 also have a short confidence benchmark. The player maps playback time to precomputed observations stored with the selected camera. A separate build without store footage uses FastAPI to serve the two licensed examples.
 
-## Component Breakdown
+Personal video files stay in the browser as temporary object URLs. The local analyser samples the decoded images twice a second, then releases the object URL when the visitor removes the file or leaves the tool. Pixel change can reflect lighting and camera movement. A missing detector leaves person counts unavailable.
 
-### 1. Detection Pipeline (`pipeline/`)
+The store simulation uses a separate temporary database per function instance. A cold start reconstructs the same two scenarios. No private event store, camera credentials or raw CCTV recordings are deployed.
 
-**detector.py** — orchestrates the full pipeline. Reads video frame by frame, runs YOLOv8n
-tracking, feeds results to the counter, draws an annotated output video.
+The old Streamlit folders are historical implementations. Neither participates in the React build.
 
-**counter.py** — the core business logic layer.
-- Maintains a horizontal counting line at 55% of frame height
-- Tracks each person's centroid across frames
-- Fires `person_entered` when centroid crosses line top→bottom
-- Fires `person_exited` when centroid crosses line bottom→top
-- Handles re-entry: same track_id crossing again after exit = new entry
-- Fires zone events as centroids move between named regions
-- Fires anomaly events when thresholds are exceeded
+## Boundaries
 
-**zone_mapper.py** — maps normalized pixel coordinates to named store zones derived from
-the Brigade Road store layout floor plan. Zones are defined as bounding rectangles
-(normalized 0–1) in `config.py`.
-
-**event_store.py** — writes every event to SQLite and prints it as JSON to stdout.
-Two tables: `events` (all events with type, track_id, zone, timestamp) and
-`zone_dwell` (entry/exit timestamps per person per zone, for dwell time calculation).
-
-**config.py** — single source of truth for all tunable parameters: model name,
-confidence threshold, counting line position, zone boundaries, anomaly thresholds.
-
-### 2. API Layer (`api/`)
-
-FastAPI application with four business endpoints. All logic is SQL queries against the
-shared SQLite database — no in-memory state. This means the API can be restarted at any
-time without losing data.
-
-| Endpoint | Logic |
-|---|---|
-| `/metrics` | Aggregates entry/exit counts, calculates conversion rate, avg dwell, peak occupancy |
-| `/funnel` | 4-stage tracker-ID funnel with drop-off %; uses distinct track IDs and does not distinguish repeat visits by the same ID |
-| `/anomalies` | Returns all anomaly events with summary badge counts |
-| `/zones/heatmap` | Per-zone visitor counts joined with dwell time from zone_dwell table |
-
-### 3. Dashboard (`dashboard/`)
-
-Streamlit single-page app. Calls all four API endpoints on load, renders metric cards,
-funnel bars, zone table, and anomaly panel. Auto-refreshes every 5 seconds via `st.rerun()`.
-Shows a clear error state if the API is not reachable.
-
----
-
-## Data Flow — Key Event Types
-
-| Event | Trigger | Fields |
-|---|---|---|
-| `person_entered` | centroid crosses counting line downward | track_id, zone, frame_no |
-| `person_exited` | centroid crosses counting line upward | track_id, zone, frame_no |
-| `zone_entered` | centroid moves into a new named zone | track_id, zone, frame_no |
-| `zone_exited` | centroid leaves a zone | track_id, zone, dwell_seconds |
-| `anomaly_crowd` | simultaneous detections ≥ threshold | count, frame_no |
-| `anomaly_loiter` | dwell in one zone ≥ 30s | track_id, zone, dwell_seconds |
-| `anomaly_queue` | persons near cash_counter ≥ threshold | count, frame_no |
-
----
-
-## Deployment
-
-All three services run via a single `docker compose up`.
-A shared Docker volume (`db_data`) mounts at `/data` in all containers.
-The pipeline writes `events.db` there; the API reads it.
-The dashboard talks to the API over Docker's internal network (`http://api:8000`).
-
-The pipeline container runs once per video and exits. The API and dashboard run as
-persistent servers.
-
-```
-docker compose up           # starts api + dashboard
-docker compose run pipeline  # process a video
-```
-
----
-
-## Assumptions and Scope
-
-- Single camera, fixed angle. Multi-camera support would require a separate tracker
-  instance per camera and a cross-camera re-identification step.
-- Staff are not filtered in this version. The assumption logged in CHOICES.md.
-- The counting line position (`COUNTING_LINE_Y_RATIO`) must be tuned per camera placement.
-  For the Brigade Road footage, 55% of frame height places the line near the entrance.
-- Conversion is defined as: person who reached the cash_counter zone AND subsequently
-  exited the store. This is a proxy — actual purchase data from the POS (Brigade CSV)
-  could be used for ground-truth validation.
-
----
-
-## AI-Assisted Engineering Decisions
-
-AI tooling was used deliberately and transparently throughout this project.
-The following decisions were informed or validated using AI assistance:
-
-### 1. Tracker Selection — ByteTrack over DeepSORT
-AI analysis of tracker benchmarks on pedestrian datasets confirmed ByteTrack
-achieves comparable MOTA to DeepSORT without requiring a separate ReID model.
-For a CPU-only retail deployment this was the correct trade-off. The decision
-was validated against the MOT17 leaderboard.
-
-### 2. Counting Line vs Polygon Gate
-AI-assisted geometry analysis of the Brigade Road store layout confirmed that
-a single horizontal counting line at 55% frame height cleanly separates the
-entrance from the shop floor for this camera angle. A polygon gate would require
-per-camera calibration with no accuracy benefit for single-entrance stores.
-
-### 3. SQLite Schema Design
-AI assistance was used to review the two-table schema (events + zone_dwell).
-Separating raw events from dwell aggregation keeps event queries and dwell-time
-calculations distinct. A reproducible inference/API benchmark is provided in
-`pipeline/benchmark.py`; no database stress-test result or storage-size result
-is claimed here.
-
-### 4. Conversion Funnel Definition
-AI analysis of retail analytics literature informed the 4-stage funnel definition:
-entered → browsed → reached_billing → converted. The proxy definition of
-"conversion" (reached cash_counter AND subsequently exited) was validated as
-directionally correct for single-checkout store layouts without POS integration.
-
-### 5. Anomaly Thresholds
-Initial thresholds (crowd ≥8, dwell ≥30s, queue ≥3) were derived using AI
-analysis of the Brigade Road store dimensions and typical retail occupancy
-patterns. These are exposed as config parameters for per-store tuning.
-
-### Transparency Note
-AI assistance was used for research, validation, and documentation — not to
-replace engineering judgment. Every decision above was reviewed, tested, and
-owned by the engineer. The reasoning in CHOICES.md reflects genuine trade-off
-analysis, not AI-generated boilerplate.
+A public clip with camera motion is useful for studying detection failures. Counting entrances requires an approved fixed view and a directed gate. Overlapping cameras cannot be combined into unique visits. Staff classification, purchase verification and cross-camera identity are outside the current system.

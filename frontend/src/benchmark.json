@@ -1,0 +1,62 @@
+[
+  {
+    "source": "CAM 2.mp4",
+    "threshold": 0.1,
+    "frames": 120,
+    "detections": 787,
+    "track_observations": 565,
+    "unmatched_detections": 222,
+    "losses": 16,
+    "resumptions": 11
+  },
+  {
+    "source": "CAM 2.mp4",
+    "threshold": 0.25,
+    "frames": 120,
+    "detections": 595,
+    "track_observations": 565,
+    "unmatched_detections": 30,
+    "losses": 16,
+    "resumptions": 11
+  },
+  {
+    "source": "CAM 2.mp4",
+    "threshold": 0.4,
+    "frames": 120,
+    "detections": 503,
+    "track_observations": 496,
+    "unmatched_detections": 7,
+    "losses": 19,
+    "resumptions": 12
+  },
+  {
+    "source": "CAM 3.mp4",
+    "threshold": 0.1,
+    "frames": 120,
+    "detections": 286,
+    "track_observations": 190,
+    "unmatched_detections": 96,
+    "losses": 13,
+    "resumptions": 9
+  },
+  {
+    "source": "CAM 3.mp4",
+    "threshold": 0.25,
+    "frames": 120,
+    "detections": 208,
+    "track_observations": 190,
+    "unmatched_detections": 18,
+    "losses": 13,
+    "resumptions": 9
+  },
+  {
+    "source": "CAM 3.mp4",
+    "threshold": 0.4,
+    "frames": 120,
+    "detections": 85,
+    "track_observations": 80,
+    "unmatched_detections": 5,
+    "losses": 20,
+    "resumptions": 17
+  }
+]

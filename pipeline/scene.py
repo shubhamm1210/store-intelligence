@@ -117,13 +117,14 @@ class SceneConfiguration:
     provider: str
     review_status: str
     reviewer: str | None
+    notes: str | None
     _calibrated_geometry: CameraGeometry
 
     @classmethod
     def from_mapping(cls, value):
         data = object_fields(
             value, ("schema_version", "camera_id", "source_dimensions", "regions", "provenance", "review"),
-            ("entrance_boundaries", "analytics"), name="scene",
+            ("entrance_boundaries", "analytics", "notes"), name="scene",
         )
         if type(data["schema_version"]) is not int or data["schema_version"] != 1:
             raise ValueError("Unsupported scene schema version")
@@ -141,6 +142,9 @@ class SceneConfiguration:
             reviewer = label(reviewer, "reviewer")
         elif reviewer is not None:
             raise ValueError("A proposed scene must not claim a reviewer")
+        notes = data.get("notes")
+        if notes is not None and (not isinstance(notes, str) or not notes.strip() or len(notes) > 800):
+            raise ValueError("Scene notes must be a short description")
 
         region_values, boundary_values = data["regions"], data.get("entrance_boundaries", [])
         if not isinstance(region_values, list) or not isinstance(boundary_values, list):
@@ -170,7 +174,7 @@ class SceneConfiguration:
             visit_coverage=geometry.visit_coverage and len(stores) == 1,
         )
         return cls(camera_id, source_dimensions, regions, boundaries, source_kind, provider,
-                   status, reviewer, geometry)
+                   status, reviewer, notes, geometry)
 
     def check_source(self, camera_id, width, height):
         if camera_id != self.camera_id:

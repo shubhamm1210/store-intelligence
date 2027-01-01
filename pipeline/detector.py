@@ -19,6 +19,7 @@ from ultralytics import YOLO
 import config
 from event_store import RunStore
 from media_clock import MediaClock
+from person_tracking import PersonTracker
 from counter import PersonCounter
 from scene import SceneConfiguration, parse_camera_settings, reject_duplicate_fields
 
@@ -47,7 +48,7 @@ def track_colour(tid: int):
     return PALETTE[tid % len(PALETTE)]
 
 
-def draw_overlay(frame, tracks_annotated, counter, fps_actual):
+def draw_overlay(frame, tracks_annotated, counter, fps_actual, observations, confidence):
     h, w = frame.shape[:2]
     geometry = counter.geometry
     def pixel(point):
@@ -60,7 +61,9 @@ def draw_overlay(frame, tracks_annotated, counter, fps_actual):
         for first, second in zip(vertices, vertices[1:] + vertices[:1]):
             cv2.line(frame, pixel(first), pixel(second), color, 1)
 
-    # bounding boxes + labels
+    # Thin gray outlines show detector candidates. Colors and IDs show tracks.
+    for x1, y1, x2, y2 in observations.detections:
+        cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), (185, 185, 185), 1)
     for (tid, x1, y1, x2, y2, zone) in tracks_annotated:
         x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
         col = track_colour(tid)
@@ -75,7 +78,8 @@ def draw_overlay(frame, tracks_annotated, counter, fps_actual):
     stats = [
         f"Entries : {counter.total_entries if geometry.entrance else 'N/A'}",
         f"Exits   : {counter.total_exits if geometry.entrance else 'N/A'}",
-        f"Visible : {counter.visible if counter.visible is not None else 'N/A'}",
+        f"Detections: {len(observations.detections)} | Tracks: {len(observations.tracks)} | Confidence: {confidence:.2f}",
+        f"Region detections: {counter.visible if counter.visible is not None else 'N/A'}",
         f"FPS     : {fps_actual:.1f}",
     ]
     panel_x, panel_y = 10, 10
@@ -90,13 +94,17 @@ def draw_overlay(frame, tracks_annotated, counter, fps_actual):
 
 
 def run(source, write_video: bool = True, max_frames: int | None = None, *,
-        camera_id: str | None = None, frame_step: int = 1, camera_config=None):
-    store = RunStore(source, camera_id)
+        camera_id: str | None = None, frame_step: int = 1, camera_config=None,
+        confidence=None, on_observation=None, event_db=None, output_video=None):
+    store = RunStore(source, camera_id, path=event_db)
+    confidence = config.CONFIDENCE if confidence is None else confidence
     processed = 0
     stage = "configuration"
     try:
         if frame_step < 1 or (max_frames is not None and max_frames < 1):
             raise ValueError("Frame step and maximum frames must be positive")
+        if not 0 < confidence <= 1:
+            raise ValueError("Detector confidence must be greater than zero and at most one")
         data = json.loads(Path(camera_config).read_text(encoding="utf-8-sig"),
                           object_pairs_hook=reject_duplicate_fields) if camera_config else {}
         settings = parse_camera_settings(data)
@@ -108,7 +116,7 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                 raise RuntimeError("Cannot open video source")
 
             clock = MediaClock(cap.get(cv2.CAP_PROP_FPS))
-            counter = writer = model = None
+            counter = writer = tracker = None
             previous_processing_time = time.perf_counter()
 
             for frame_no in count():
@@ -139,13 +147,14 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                         if clock.fps is None:
                             raise ValueError("Annotated output requires a valid source FPS")
                         fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-                        writer = cv2.VideoWriter(config.OUTPUT_VIDEO, fourcc, clock.fps / frame_step,
+                        writer = cv2.VideoWriter(str(output_video or config.OUTPUT_VIDEO), fourcc, clock.fps / frame_step,
                                                  (width, height))
                         resources.callback(writer.release)
                         if not writer.isOpened():
                             raise RuntimeError("Cannot open annotated output")
                     stage = "loading model"
-                    model = YOLO(config.MODEL_NAME)
+                    tracker = PersonTracker(YOLO(config.MODEL_NAME), confidence=confidence,
+                                            iou=config.IOU, device=config.DEVICE)
                 elif isinstance(settings, SceneConfiguration) and frame.shape[:2] != (height, width):
                     stage = "validating camera configuration"
                     raise ValueError("Decoded source dimensions changed during the run")
@@ -153,23 +162,18 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
                 stage = "resolving media timestamp"
                 video_timestamp = clock.timestamp(frame_no, cap.get(cv2.CAP_PROP_POS_MSEC))
                 stage = "tracking"
-                results = model.track(
-                    frame, persist=True, tracker="bytetrack.yaml", classes=[0],
-                    conf=config.CONFIDENCE, iou=config.IOU, device=config.DEVICE, verbose=False,
-                )
-                boxes = results[0].boxes
-                observed_boxes = [box.tolist() for box in boxes.xyxy]
-                raw_tracks = [] if boxes.id is None else [
-                    (int(tid), *box) for tid, box in zip(boxes.id, observed_boxes)
-                ]
+                observations = tracker.observe(frame)
+                if on_observation is not None:
+                    on_observation(frame_no, video_timestamp, observations)
 
                 stage = "storing analytics"
-                annotated = counter.update(raw_tracks, frame_no, video_timestamp, observed_boxes=observed_boxes)
+                annotated = counter.update(observations.tracks, frame_no, video_timestamp,
+                                           observed_boxes=observations.detections)
                 now = time.perf_counter()
                 if writer is not None:
                     stage = "writing annotated output"
                     fps_actual = 1.0 / max(now - previous_processing_time, 1e-6)
-                    writer.write(draw_overlay(frame, annotated, counter, fps_actual))
+                    writer.write(draw_overlay(frame, annotated, counter, fps_actual, observations, confidence))
                 previous_processing_time = now
                 processed += 1
 
@@ -185,7 +189,7 @@ def run(source, write_video: bool = True, max_frames: int | None = None, *,
         raise RuntimeError(f"Run {store.run_id} failed ({failure})") from None
     store.finish(total_entries=counter.total_entries if geometry.entrance else None,
                  total_exits=counter.total_exits if geometry.entrance else None,
-                 frames_processed=processed)
+                 frames_processed=processed, detector_confidence=confidence, frame_step=frame_step)
     return store.run_id
 
 
@@ -198,8 +202,10 @@ if __name__ == "__main__":
     parser.add_argument("--no-video", action="store_true", help="Skip writing output video")
     parser.add_argument("--max-frames", type=int, help="Maximum number of frames to process")
     parser.add_argument("--frame-step", type=int, default=1, help="Process every Nth source frame")
+    parser.add_argument("--confidence", type=float, help="Person detection threshold before ByteTrack")
     args = parser.parse_args()
 
     src = int(args.source) if str(args.source).isdigit() else args.source
     run(src, write_video=not args.no_video, max_frames=args.max_frames,
-        camera_id=args.camera_id, frame_step=args.frame_step, camera_config=args.camera_config)
+        camera_id=args.camera_id, frame_step=args.frame_step, camera_config=args.camera_config,
+        confidence=args.confidence)

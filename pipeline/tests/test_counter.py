@@ -81,6 +81,7 @@ def test_permanent_loss_and_crossing_after_long_gap_are_uncertain():
     lost, = events(pc, "track_observation_lost")
     uncertain, = events(pc, "visit_uncertain")
     assert lost["frame_no"] == 4 and uncertain["frame_no"] == 3
+    assert lost["reason"] == "media_gap"
 
 
 def test_clip_end_marks_open_visit_incomplete_without_exit():
@@ -139,7 +140,21 @@ def test_visible_occupancy_includes_observed_boxes_without_tracker_ids():
     pc.update([], 0, 0, observed_boxes=[box(7, 40, 70)[1:]])
     pc.finish()
     assert events(pc, "occupancy_summary")[0]["visible"] == 1
+    assert events(pc, "occupancy_summary")[0]["tracked_visible"] == 0
     assert not events(pc, "person_entered")
+
+
+def test_frame_step_gap_uses_media_time_even_when_tracker_id_persists():
+    pc = setup(max_gap_seconds=0.75)
+    pc.update([box(7, 40, 40)], 0, 0)
+    pc.update([box(7, 40, 40)], 24, 0.8)
+    pc.update([box(7, 40, 60)], 25, 0.84)
+    pc.update([box(7, 40, 60)], 26, 0.87)
+    lost, = events(pc, "track_observation_lost")
+    assert lost["reason"] == "media_gap"
+    assert lost["last_seen_frame"] == 0
+    assert pc.total_entries == 0
+    assert not events(pc, "track_observation_resumed")
 
 
 def test_short_gap_with_unobserved_inward_movement_invalidates_estimate():

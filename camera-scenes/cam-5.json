@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "camera_id": "cam-5",
+  "source_dimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "provenance": {
+    "kind": "manual",
+    "provider": "human-contact-sheet-review"
+  },
+  "review": {
+    "status": "proposed"
+  },
+  "notes": "Preliminary human observation: probable checkout counter and adjacent passage. Confirm checkout and passage geometry before enabling zone activity. Leave visit coverage disabled and infer no purchase from checkout observations.",
+  "regions": [],
+  "entrance_boundaries": [],
+  "analytics": {
+    "entrance_coverage": false,
+    "visit_coverage": false
+  }
+}

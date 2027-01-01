@@ -24,3 +24,14 @@ output.mp4
 *.zip
 .env
 pipeline/*.pt
+
+# Curated excerpts are the only video assets shipped with the public site.
+!frontend/public/samples/gallery.mp4
+!frontend/public/samples/crossing.mp4
+*.webm
+*.pt
+.env.*
+!.env.example
+.vscode/
+.vercel/
+events.jsonl

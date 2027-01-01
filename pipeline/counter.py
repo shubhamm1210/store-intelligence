@@ -44,6 +44,7 @@ class PersonCounter:
         self.tracks = {}
         self.total_entries = self.total_exits = 0
         self.visible = self.peak_visible = None
+        self.tracked_visible = self.peak_tracked_visible = None
         self.last_frame = self.last_time = None
         self.store_count = self.geometry.initial_occupancy
         self.peak_store = self.store_count
@@ -160,7 +161,7 @@ class PersonCounter:
         track.zone_initialized = True
         track.zone_samples = 0
 
-    def _observation_lost(self, tid, track, frame, time):
+    def _observation_lost(self, tid, track, frame, time, reason):
         if track.missing:
             return
         track.missing = True
@@ -174,7 +175,7 @@ class PersonCounter:
         track.zone_initialized = False
         track.zone_samples = 0
         self.emit("track_observation_lost", frame, time, track_id=tid, visit_id=track.visit_id,
-                  last_seen_frame=track.last_frame, last_seen_video_timestamp=track.last_time)
+                  reason=reason, last_seen_frame=track.last_frame, last_seen_video_timestamp=track.last_time)
 
     def _footpoint(self, box):
         x1, _, x2, y2 = box
@@ -192,7 +193,8 @@ class PersonCounter:
         for tid, track in list(self.tracks.items()):
             expired = time - track.last_time > gap
             if expired or tid not in seen:
-                self._observation_lost(tid, track, frame_no, time)
+                reason = "media_gap" if tid in seen else "not_observed"
+                self._observation_lost(tid, track, frame_no, time, reason)
             if expired:
                 self.end_visit(tid, track, "visit_uncertain", track.last_frame, track.last_time)
                 del self.tracks[tid]
@@ -228,6 +230,8 @@ class PersonCounter:
         if region:
             self.visible = inside_count
             self.peak_visible = max(self.peak_visible or 0, inside_count)
+            self.tracked_visible = sum(self.tracks[tid].inside for tid in seen)
+            self.peak_tracked_visible = max(self.peak_tracked_visible or 0, self.tracked_visible)
             if self.last_time is None and self.store_count is not None and inside_count > self.store_count:
                 self.store_valid = False
         if self.store_count is not None:
@@ -254,5 +258,7 @@ class PersonCounter:
         if self.visible is not None and self.store_count is not None and self.visible > self.store_count:
             self.store_valid = False
         self.emit("occupancy_summary", self.last_frame, self.last_time, visible=self.visible,
-                  peak_visible=self.peak_visible, estimated=self.store_count if self.store_valid else None,
+                  peak_visible=self.peak_visible, tracked_visible=self.tracked_visible,
+                  peak_tracked_visible=self.peak_tracked_visible,
+                  estimated=self.store_count if self.store_valid else None,
                   peak_estimated=self.peak_store if self.store_valid else None)

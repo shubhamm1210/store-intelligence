@@ -2,7 +2,7 @@ name: Store Intelligence CI
 
 on:
   push:
-    branches: [main, "chore/**", "feature/**"]
+    branches: [main, "chore/**", "feature/**", "fix/**"]
   pull_request:
     branches: [main]
 
@@ -45,7 +45,10 @@ jobs:
           node-version: "20"
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Check player calculations
+        run: node --test tests/analysis.test.js
 
       - name: Build React dashboard
         run: npm run build

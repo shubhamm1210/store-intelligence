@@ -12,6 +12,23 @@ def client(db_path):
         yield client
 
 
+def test_dashboard_pins_panels_to_the_selected_run(client, run_factory):
+    empty = client.get("/dashboard").json()
+    assert empty["metrics"]["run_id"] is None
+    assert not empty["heatmap"]
+    first = run_factory()
+    complete_observation(first, visible=2)
+    second = run_factory()
+    complete_observation(second, visible=4)
+    assert client.get("/dashboard").json()["metrics"]["visible_occupancy"] == 4
+    response = client.get("/dashboard", params={"run_id": first.run_id})
+    assert "public" not in response.headers.get("cache-control", "")
+    assert response.json()["simulation"] is False
+    for panel in ("metrics", "funnel", "heatmap", "anomalies"):
+        assert response.json()[panel]["run_id"] == first.run_id
+    assert client.get("/dashboard?run_id=missing").status_code == 404
+
+
 def test_run_isolation_for_reprocessed_source_and_different_cameras(client, run_factory):
     first = run_factory(r"C:\private\CAM 2.mp4", "camera-a")
     repeat = run_factory(r"C:\private\CAM 2.mp4", "camera-a")

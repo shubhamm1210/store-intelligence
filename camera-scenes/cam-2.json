@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "camera_id": "cam-2",
+  "source_dimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "provenance": {
+    "kind": "manual",
+    "provider": "human-contact-sheet-review"
+  },
+  "review": {
+    "status": "proposed"
+  },
+  "notes": "Preliminary human observation: retail browsing and consultation area. Confirm browsing boundaries independently. CAM 1 may overlap this view; do not add both camera counts as unique customers.",
+  "regions": [],
+  "entrance_boundaries": [],
+  "analytics": {
+    "entrance_coverage": false,
+    "visit_coverage": false
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "camera_id": "cam-4",
+  "source_dimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "provenance": {
+    "kind": "manual",
+    "provider": "human-contact-sheet-review"
+  },
+  "review": {
+    "status": "proposed"
+  },
+  "notes": "Preliminary human observation: probable storage or staff backroom. Leave inactive for customer analytics. Current person detection cannot reliably distinguish staff from customers.",
+  "regions": [],
+  "entrance_boundaries": [],
+  "analytics": {
+    "entrance_coverage": false,
+    "visit_coverage": false
+  }
+}

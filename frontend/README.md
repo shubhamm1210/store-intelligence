@@ -6,8 +6,8 @@ The React frontend lives in `frontend/` and consumes the existing FastAPI analyt
 
 ```bash
 cd frontend
-npm install
-npm run dev
+npm ci
+npm run dev -- --host 127.0.0.1
 ```
 
 Vite runs at `http://localhost:5173` by default. The dashboard calls `http://localhost:8000` unless `VITE_API_URL` is set.
@@ -18,7 +18,7 @@ Create `frontend/.env` for a different API origin:
 VITE_API_URL=http://localhost:8000
 ```
 
-For production, set `VITE_API_URL` to the deployed API origin (no trailing slash).
+Production defaults to the same origin under `/api`. Set `VITE_API_URL` to override it for a separate FastAPI host. The [combined Vercel package](../deploy/README.md) enables the sample player with `VITE_PUBLIC_SAMPLES=true` and serves the matching observations through FastAPI.
 
 ## API configuration
 
@@ -30,7 +30,7 @@ ALLOWED_ORIGINS=http://localhost:5173,https://your-dashboard.vercel.app
 
 Keep the API URL public, but never put database credentials or private secrets in a `VITE_*` variable.
 
-## Vercel
+## Optional frontend-only Vercel deployment
 
 Create a Vercel project from this repository with:
 

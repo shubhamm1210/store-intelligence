@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "camera_id": "cam-1",
+  "source_dimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "provenance": {
+    "kind": "manual",
+    "provider": "human-contact-sheet-review"
+  },
+  "review": {
+    "status": "proposed"
+  },
+  "notes": "Preliminary human observation: retail browsing, merchandise displays and consultation area. Draw browsing regions only after checking their extent in-frame. Evaluate independently of CAM 2; overlapping views may observe the same people.",
+  "regions": [],
+  "entrance_boundaries": [],
+  "analytics": {
+    "entrance_coverage": false,
+    "visit_coverage": false
+  }
+}

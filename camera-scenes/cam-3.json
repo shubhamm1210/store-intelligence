@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "camera_id": "cam-3",
+  "source_dimensions": {
+    "width": 1920,
+    "height": 1080
+  },
+  "provenance": {
+    "kind": "manual",
+    "provider": "human-contact-sheet-review"
+  },
+  "review": {
+    "status": "proposed"
+  },
+  "notes": "Preliminary human observation: store entrance, glass storefront and exterior passage. First reference for entry and exit. Confirm the store interior, physical entrance, finite gate and inward direction by reviewing the footage before drawing or approving.",
+  "regions": [],
+  "entrance_boundaries": [],
+  "analytics": {
+    "entrance_coverage": false,
+    "visit_coverage": false
+  }
+}

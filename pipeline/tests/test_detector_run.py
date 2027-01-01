@@ -49,9 +49,14 @@ class Capture:
 
 
 class Tracker:
+    def add_callback(self, event, callback):
+        assert event == "on_predict_postprocess_end"
+        self.callback = callback
+
     def track(self, frame, **kwargs):
         x = 5 if frame.index < 8 else 40
         box = SimpleNamespace(tolist=lambda: [x, 30, x + 10, 50])
+        self.callback(SimpleNamespace(results=[SimpleNamespace(boxes=SimpleNamespace(id=None, xyxy=[box]))]))
         return [SimpleNamespace(boxes=SimpleNamespace(id=[5], xyxy=[box]))]
 
 

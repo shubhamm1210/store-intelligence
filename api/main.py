@@ -3,7 +3,11 @@
 
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
+from routes.metrics import get_metrics
+from routes.funnel import get_funnel
+from routes.zones import get_zone_heatmap
+from routes.anomalies import get_anomalies
 from fastapi.middleware.cors import CORSMiddleware
 
 from routes.metrics import router as metrics_router
@@ -44,6 +48,21 @@ app.include_router(metrics_router, tags=["Metrics"])
 app.include_router(funnel_router, tags=["Funnel"])
 app.include_router(anomalies_router, tags=["Anomalies"])
 app.include_router(zones_router, tags=["Zones"])
+
+
+@app.get("/dashboard")
+def dashboard(response: Response, run_id: str | None = None):
+    """Pin all panels to a single completed run and batch dashboard reads."""
+    metrics = get_metrics(run_id)
+    selected = metrics["run_id"]
+    if selected is None:
+        return dict(metrics=metrics, funnel={}, heatmap={}, anomalies={})
+    if getattr(app.state, "simulation", False):
+        response.headers["Cache-Control"] = "public, max-age=60, s-maxage=3600"
+    return dict(metrics=metrics, funnel=get_funnel(selected),
+                heatmap=get_zone_heatmap(selected),
+                anomalies=get_anomalies(type=None, limit=30, run_id=selected),
+                simulation=getattr(app.state, "simulation", False))
 
 
 @app.get("/health")

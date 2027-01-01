@@ -1,0 +1,157 @@
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans.woff2") format("woff2");
+  font-weight: 100 1000;
+  font-display: swap;
+}
+:root {
+  --paper: #f7f9fc;
+  --ink: #192439;
+  --muted: #5b6980;
+  --line: #dfe5ee;
+  --green: #314dd1;
+  --rust: #293fb6;
+  --serif: "DM Sans", "Segoe UI", sans-serif;
+  font-family: var(--serif);
+}
+body {
+  background: radial-gradient(ellipse 72% 390px at 83% 0%, #e7edff 0, transparent 97%), var(--paper);
+  min-height: 100vh;
+}
+.shell { width: min(1232px, 91%) }
+.site-header { background: #ffffffed; border-bottom: 1px solid var(--line) }
+.mast { border: 0; min-height: 73px; justify-content: space-between }
+.wordmark { font: 640 20px var(--serif); letter-spacing: -.85px; gap: 11px }
+.mast nav { margin: 0; gap: clamp(18px,2.4vw,40px) }
+.mast nav a { display: flex; align-items: center; gap: 8px; padding: 26px 0 23px; font-size: 14px; font-weight: 520 }
+.mast nav a[aria-current] { color: var(--green); border-color: var(--green) }
+.doclink { font-weight: 520; border: 1px solid var(--line); padding: 8px 13px; border-radius: 9px; font-size: 13px }
+h1 { font-size: clamp(34px,3.25vw,48px); font-weight: 570; letter-spacing: -.052em; margin: 0 0 9px }
+h2 { font-size: 23px; font-weight: 570; letter-spacing: -.035em }
+.label, .eyebrow { font-size: 11px; font-weight: 610 }
+.library-title, .reel-info, .queue h2, .queue button, .now, .switcher, .screen-id, .bench-heading,
+.threshold, .more, .more>div, .more a { display: flex; align-items: center }
+.library-title, .now, .more, .bench-heading { justify-content: space-between; gap: 18px }
+.library-title { margin: 40px 0 27px; align-items: end }
+.library p { color: var(--muted); line-height: 1.6; font-size: 15px }
+.reel-info { gap: 10px; color: var(--muted); font-size: 14px; padding-bottom: 4px }
+.reel-info i { width: 3px; height: 3px; border-radius: 50%; background: #8593a7 }
+.cinema { display: grid; grid-template-columns: minmax(0,2.15fr) minmax(310px,1fr); gap: clamp(24px,3.1vw,46px) }
+.screen-frame, .film {
+  position: relative; overflow: hidden; aspect-ratio: 16/9;
+  background: #182233; border-radius: 17px;
+  box-shadow: 0 18px 35px -23px #15254970, 0 2px 5px #1f356514;
+}
+.screen-frame video { object-fit: contain; display: block }
+.screen-id {
+  position: absolute; top: 16px; left: 16px; padding: 6px 10px;
+  color: white; border-radius: 7px; font: 12px ui-monospace, monospace;
+  letter-spacing: 1px; gap: 8px; background: #121b33b8; backdrop-filter: blur(8px); pointer-events: none;
+}
+.screen-id span { width: 6px; height: 6px; border-radius: 50%; background: #a5c0ff }
+.now { margin: 24px 0 11px }
+.now h2 { margin-bottom: 6px; font-size: 26px }
+.now p { font-size: 13px }
+.now p span { padding: 0 5px }
+.camera-note { max-width: 72ch }
+.switcher { gap: 8px }
+.switcher button {
+  display: grid; place-items: center; background: white; width: 39px; height: 39px;
+  border: 1px solid var(--line); border-radius: 50%; color: #384760;
+}
+.switcher button:hover, .doclink:hover { border-color: #aebceb; color: var(--green) }
+.queue { min-width: 0 }
+.queue h2 { font-size: 19px; gap: 10px; margin: 2px 0 16px 8px }
+.queue h2 svg { color: var(--green) }
+.queue-list { display: grid; gap: 6px }
+.queue button {
+  gap: 14px; width: 100%; text-align: left; border-radius: 13px; border: 1px solid transparent;
+  padding: 10px; transition: background .18s ease, border-color .18s ease;
+}
+.queue button:hover { background: #edf1fa }
+.queue button[aria-pressed=true] { background: #e9eeff; border-color: #c5d1ff; color: #2949ce }
+.thumb { position: relative; width: 35%; flex: none }
+.thumb img { width: 100%; aspect-ratio: 16/9; display: block; object-fit: cover; border-radius: 8px }
+.thumb small {
+  position: absolute; right: 4px; bottom: 4px; color: white; background: #101727ca;
+  padding: 1px 5px; border-radius: 4px; font-size: 11px; line-height: 1.45;
+}
+.queue-name { font-size: 15px; font-weight: 560; letter-spacing: -.3px; line-height: 1.28 }
+.queue-name small { display: block; color: #66748b; font-weight: 520; font-size: 11px; letter-spacing: .08em; margin-bottom: 5px }
+[aria-pressed=true] .queue-name small { color: var(--green) }
+.current-play { margin-left: auto; margin-right: 5px; flex: none }
+.benchmark { border-top: 1px solid var(--line); margin: 38px 0; padding-top: 30px }
+.bench-heading h2 { margin: 0 0 6px }
+.benchmark p { font-size: 14px }
+.threshold { gap: 4px; font-size: 14px; color: var(--muted) }
+.threshold span { margin-right: 10px }
+.threshold button, .scenarios button { padding: 7px 13px; border: 0; border-radius: 8px }
+.threshold button[aria-pressed=true], .scenarios button[aria-pressed=true] { color: white; background: var(--green) }
+.benchmark dl { display: grid; grid-template-columns: repeat(5,1fr); margin: 26px 0 }
+.benchmark dl div+div { padding-left: 15%; border-left: 1px solid var(--line) }
+.benchmark dt { color: var(--muted); font-size: 14px }
+.benchmark dd { margin: 2px 0 0; font-weight: 510; font-size: 34px; letter-spacing: -.05em }
+.more { margin-top: 36px; padding: 25px 28px; background: linear-gradient(110deg,#e6edff,#edf4ff 72%,#e2eff9); border-radius: 15px }
+.more>div { gap: 18px }
+.more h2 { margin: 0 0 6px; font-size: 19px }
+.more p { font-size: 14px }
+.more svg { color: var(--green); flex: none }
+.more a { gap: 9px; text-decoration: none; color: var(--green); white-space: nowrap; font-size: 14px; font-weight: 600 }
+.more a:hover { text-decoration: underline }
+.picker img { border-radius: 7px }
+.demo-row { background: #e6edff; border-radius: 12px }
+.metric-value, .reading strong, .anomaly-count strong { font-weight: 510; letter-spacing: -.05em }
+.report .metric-icon { padding: 6px; border-radius: 8px; background: #e5ebff }
+.report .green { color: #197761; background: #dbf1eb }
+.report .amber { color: #aa5717; background: #faeddc }
+.report .violet { color: #8151c9; background: #f1e8fd }
+.report .metric-top { font-weight: 510; color: var(--ink) }
+.report .bar-1 { background: #778ae7 }
+.report .bar-2 { background: #309587 }
+.report .bar-track { border-radius: 8px; overflow: hidden; background: #e5eaf2 }
+.top-actions button { font-weight: 550; color: var(--green) }
+.connected { color: #12735f }
+footer { margin: 38px 0 0; font-size: 13px }
+@media(max-width:990px) {
+  .mast nav a svg { display: none }
+  .mast nav { gap: 18px }
+  .queue button { padding: 6px; gap: 10px }
+  .cinema { grid-template-columns: minmax(0,1.85fr) minmax(253px,1fr) }
+  .queue-name { font-size: 14px }
+  .current-play { display: none }
+}
+@media(max-width:800px) {
+  .mast { flex-wrap: wrap; padding-top: 14px; gap: 0 }
+  .mast nav { order: 3; width: 100%; justify-content: start; gap: 26px; overflow: auto }
+  .mast nav a { padding: 17px 0 12px; white-space: nowrap }
+  .cinema { grid-template-columns: minmax(0,1fr); gap: 25px }
+  .queue-list { display: flex; overflow-x: auto; padding: 4px 4px 12px; scroll-snap-type: x proximity }
+  .queue button { min-width: 148px; width: 148px; flex-direction: column; align-items: start; scroll-snap-align: start; padding: 7px }
+  .queue-name { font-size: 13px }
+  .thumb { width: 100% }
+  .queue h2 { margin: 0 0 10px }
+  .reel-info { display: none }
+  .bench-heading, .more { align-items: start; flex-direction: column }
+  .more>div>svg { display: none }
+  .benchmark dl { grid-template-columns: repeat(3,1fr); gap: 17px }
+  .benchmark dl div+div { padding: 0; border: 0 }
+  .scenarios { gap: 6px }
+}
+@media(max-width:520px) {
+  .mast nav { justify-content: space-between; gap: 10px }
+  .mast nav a { font-size: 13px }
+  .wordmark { font-size: 18px; gap: 7px }
+  .wordmark img { width: 31px; height: 31px }
+  .doclink { font-size: 12px; padding: 6px 8px }
+  .library-title { margin: 26px 0 20px }
+  .library p { font-size: 14px }
+  .screen-frame, .film { border-radius: 11px }
+  .screen-id { top: 9px; left: 9px; font-size: 10px }
+  .now h2 { font-size: 22px }
+  .now p { font-size: 12px }
+  .now p span { padding: 0 2px }
+  .benchmark dl { grid-template-columns: repeat(2,1fr) }
+  .benchmark dd { font-size: 28px }
+  .more { padding: 20px }
+  .switcher button { width: 34px; height: 34px }
+}
