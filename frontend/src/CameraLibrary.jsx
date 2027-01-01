@@ -86,7 +86,7 @@ export default function CameraLibrary({camera, setCamera}) {
     <Benchmark camera={camera}/>
     <section className="more">
       <div><ScanLine size={23}/><div><h2>Try your own footage</h2>
-        <p>Measure person detections in the first 30 seconds. Your video stays on this device.</p></div></div>
+        <p>Count visible people on your device or opt into cloud tracking.</p></div></div>
       <a href="#footage/local">Choose a video <ArrowRight size={17}/></a>
     </section>
   </div>;

@@ -40,7 +40,10 @@ function Sample({ clip }) {
   </>;
 }
 
-function Personal({ choose }) {
+const endpoint = import.meta.env.VITE_ANALYSIS_API_URL;
+
+function Personal() {
+  const [cloud, setCloud] = useState(false);
   const [job, setJob] = useState(null);
   const [result, setResult] = useState(null);
   const [progress, setProgress] = useState([0,"Reading video…"]);
@@ -66,6 +69,7 @@ function Personal({ choose }) {
       setError("Choose a video file such as MP4 or WebM.");
       return;
     }
+    if (cloud && !window.confirm("Send up to 36 image frames from this video to Store Intelligence on Render for tracking? Only continue if you have permission to share these images.")) return;
     const url = URL.createObjectURL(file);
     const controller = new AbortController();
     active.current = { controller, url };
@@ -75,7 +79,7 @@ function Personal({ choose }) {
       if (controller.signal.aborted) return;
       const data = await analyseLocal(url, controller.signal, (percent, message) => {
         if (!controller.signal.aborted) setProgress([percent, message]);
-      });
+      }, cloud ? endpoint : "");
       if (!controller.signal.aborted) setResult(data);
     } catch (e) {
       if (!controller.signal.aborted) {
@@ -86,6 +90,10 @@ function Personal({ choose }) {
   }
   const input = useRef(null);
   return <div className="personal">
+    {!job && endpoint && <div className="analysis-mode" role="group" aria-label="Processing location">
+      <button aria-pressed={!cloud} onClick={() => {clear(); setCloud(false);}}>On this device</button>
+      <button aria-pressed={cloud} onClick={() => {clear(); setCloud(true);}}>Cloud tracking</button>
+    </div>}
     <input hidden ref={input} type="file" accept="video/*" onChange={e => {
       start(e.target.files[0]); e.target.value = "";
     }}/>
@@ -94,16 +102,16 @@ function Personal({ choose }) {
     }}>
       <FileVideo size={40} strokeWidth={1.4}/>
       <h2>Drop a video here</h2>
-      <p>Try a clear, steady shot. We sample the first 30 seconds twice per second.</p>
+      <p>{cloud ? "Send 3 frames per second from the first 12 seconds to Render. Your file and audio stay here." : "Try a clear, steady shot. We sample the first 30 seconds twice per second."}</p>
       <button className="primary-btn" onClick={() => input.current.click()}><Upload size={16}/>Choose video</button>
-      <p>MP4 or WebM recommended · Person detections, activity and brightness</p>
+      <p>MP4 or WebM recommended · {cloud ? "YOLO person detections, track IDs and movement trails" : "Person detections, activity and brightness"}</p>
       {error && <p role="alert">{error}</p>}
     </div> : <>
       <div className="job"><span>{job.name}</span><button onClick={clear}><X size={16}/>{result ? "Remove video" : "Cancel"}</button></div>
       {!result ? <div className="progress" role="status">{progress[1]}<progress value={progress[0]} max="100"/></div> :
         <Player sample={result} title={job.name} src={job.url}/>}
     </>}
-    <p className="privacy"><LockKeyhole size={15}/> Your video stays on this device. Analysis runs in your browser and clears when you leave this view.</p>
+    <p className="privacy"><LockKeyhole size={15}/> {cloud ? "Render processes images in memory. The app doesn’t save them. Cancelling won’t recall frames already sent." : "Your video stays on this device. Analysis runs in your browser and clears when you leave this view."}</p>
   </div>;
 }
 
@@ -116,7 +124,7 @@ export default function Footage({source, storeVideos, onCamera}) {
   }, [clip,local,onCamera]);
   return <div className="lab">
     <div className="lab-head">
-      <div><h1>Tracking lab</h1><p>{local ? "Analyse your own footage privately." : "Inspect detections, follow tracks and explore movement over time."}</p></div>
+      <div><h1>Tracking lab</h1><p>{local ? "Analyse a clip from your device." : "Inspect detections, follow tracks and explore movement over time."}</p></div>
       {storeVideos && <a className="primary-btn" href={local ? "#footage" : "#footage/local"}>
         {local ? <><FilmIcon/>Store cameras</> : <><Upload size={17}/>Analyse my video</>}
       </a>}

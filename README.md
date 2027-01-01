@@ -9,7 +9,7 @@ The pipeline uses YOLOv8n to detect people and ByteTrack to follow them across f
 ## A quick tour
 
 1. **[Watch the entrance](https://storeiq-retail-analytics.vercel.app/#footage/cam-3).** Scrub the timeline or select a track ID to jump to its first observation. Switch to CAM 2 to compare a busier view.
-2. **[Analyse a clip](https://storeiq-retail-analytics.vercel.app/#footage/local).** Your browser samples up to 30 seconds at two frames per second. EfficientDet Lite0 estimates how many people are visible. The file stays on your device. You can export the observations as CSV.
+2. **[Analyse a clip](https://storeiq-retail-analytics.vercel.app/#footage/local).** By default, EfficientDet Lite0 counts visible people in your browser for up to 30 seconds. Choose **Cloud tracking** for YOLOv8n detections and ByteTrack trails. With your confirmation, the browser sends up to 36 JPEG frames from the first 12 seconds to [FastAPI on Render](https://storeiq-vision.onrender.com/health). Both modes export CSV. [How the tracker works](cloud/README.md)
 3. **[Explore a store report](https://storeiq-retail-analytics.vercel.app/#store).** Switch between morning and afternoon to see how zone dwell and checkout engagement are calculated. These visits are simulated. The five camera recordings in Tracking Lab use real, precomputed detections.
 
 ## What changed when I tuned the detector

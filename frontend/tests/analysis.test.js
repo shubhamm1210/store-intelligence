@@ -51,3 +51,30 @@ test("the first frame has no motion baseline and pixel changes use a threshold",
   const next = imageStats([24,24,24,255,220,220,220,255],first.gray);
   assert.equal(next.motion,50);
 });
+
+import {trackFrames} from "../src/localAnalysis.js";
+
+test("cloud request sends only sampled frames and omits credentials", async t => {
+  const data = {fps:3, size:[640,360], frames:[{detections:2, tracks:[[1,0,0,1,1]]}]};
+  const post = t.mock.method(globalThis, "fetch", async () => Response.json(data));
+  const result = await trackFrames("https://example.org", ["jpeg"], new AbortController().signal);
+  const [url, options] = post.mock.calls[0].arguments;
+  assert.equal(url, "https://example.org/analyse");
+  assert.equal(options.credentials, "omit");
+  assert.deepEqual(JSON.parse(options.body), ["jpeg"]);
+  assert.equal(summarise(result).matchRate, 50);
+});
+
+test("busy or incomplete tracking results never display zero observations", async t => {
+  const signal = new AbortController().signal;
+  const post = t.mock.method(globalThis, "fetch", async () => new Response(null, {status:429}));
+  await assert.rejects(trackFrames("https://example.org", ["jpeg"], signal), /busy/);
+  post.mock.mockImplementation(async () => Response.json({fps:3,frames:[]}));
+  await assert.rejects(trackFrames("https://example.org", ["jpeg"], signal), /On this device/);
+});
+
+test("cancelling before upload prevents sending frames", async t => {
+  const post = t.mock.method(globalThis, "fetch", async () => {});
+  await assert.rejects(trackFrames("https://example.org", ["jpeg"], AbortSignal.abort()), /abort/i);
+  assert.equal(post.mock.callCount(), 0);
+});

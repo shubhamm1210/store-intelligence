@@ -160,3 +160,7 @@ progress {display:block;width:100%;margin:10px 0;accent-color:var(--green)}
  .mast nav a {font-size:11px}
  .lab-head .primary-btn svg {display:none}
 }
+
+.analysis-mode {display:flex; width:fit-content; padding:4px; margin:0 auto 18px; background:var(--wash); border-radius:14px}
+.analysis-mode button {font:inherit; font-size:14px; color:var(--muted); background:transparent; border:0; padding:10px 14px; border-radius:10px; cursor:pointer}
+.analysis-mode button[aria-pressed=true] {background:var(--surface);color:inherit;box-shadow:var(--shadow)}

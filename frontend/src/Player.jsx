@@ -207,7 +207,7 @@ export default function Player({sample, title, src, poster}) {
       <button className="export" onClick={()=>exportData(sample)}><ArrowDownToLine size={16}/>Export CSV</button>
     </div>
     <section className="clip-summary">
-      <div><h2>{local && sample.limited ? "First 30 seconds" : "Clip summary"}</h2>
+      <div><h2>{sample.limited ? (local ? "First 30 seconds" : "First 12 seconds") : "Clip summary"}</h2>
         <p>Detections can repeat across samples. These figures do not count unique visitors.</p></div>
       <dl>
         <div><dt>Average detected</dt><dd>{stats.average ?? "—"}</dd></div>
