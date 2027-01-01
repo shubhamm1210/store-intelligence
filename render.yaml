@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: storeiq-vision
+    runtime: python
+    plan: free
+    region: singapore
+    rootDir: cloud
+    autoDeployTrigger: off
+    buildCommand: pip install -r requirements.txt && pip install torch==2.8.0 torchvision==0.23.0 --index-url https://download.pytorch.org/whl/cpu && pip install --no-deps ultralytics==8.4.57 supervision==0.25.1 && pip install onnx==1.17.0 pyyaml requests psutil polars ultralytics-thop && python export_model.py
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.13
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
